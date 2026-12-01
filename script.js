@@ -410,6 +410,22 @@ const BlockEstimate = (() => {
              MIN_DRAWS, MAX_DRAWS, PER_BLOCK, PRIZES_PER_SESSION };
 })();
 
+// A slot's jackpot numbers, as strings. Tolerates the single `jackpotNumber`
+// a slot saved by an older build still carries.
+function jackpotList(slot) {
+    if (!slot) return [];
+    if (Array.isArray(slot.jackpotNumbers)) return slot.jackpotNumbers.map(String);
+    return slot.jackpotNumber != null ? [String(slot.jackpotNumber)] : [];
+}
+
+// Bring a slot read back from storage up to the list shape, so nothing after
+// this has to think about which build wrote it.
+function normalizeJackpot(slot) {
+    if (!slot) return;
+    slot.jackpotNumbers = jackpotList(slot);
+    delete slot.jackpotNumber;
+}
+
 // Creates a fresh per-slot state
 function freshSlotState() {
     return {
@@ -418,7 +434,7 @@ function freshSlotState() {
         countAtLastRekkeChange:     0,    // for tooltip suppression
         thresholds:      JSON.parse(JSON.stringify(DEFAULT_THRESHOLDS)),
         bigNumber:       '',
-        jackpotNumber:   null,
+        jackpotNumbers:  [],   // game 4 / grey; a game can have several
         loggedRekkes:    { Rekke1: null, Rekke2: null, Rekke3: null },
         overtimeFired:   { Rekke1: false, Rekke2: false, Rekke3: false },
     };
@@ -2339,6 +2355,7 @@ class BingoApp {
                 // Merge in case new keys were added
                 ['default', ...GAME_THEMES].forEach(t => {
                     if (parsed[t]) this.slots[t] = parsed[t];
+                    normalizeJackpot(this.slots[t]);
                 });
             } catch(e) {}
         }
@@ -2404,6 +2421,7 @@ class BingoApp {
         this.syncSettingsThemeSwitcher();
 
         // Restore ball states
+        const jackpotSet = new Set(jackpotList(s));
         this._lastClickedBall = null;
         this.el.balls.forEach(ball => {
             ball.classList.remove('clicked', 'recently-selected', 'jackpot', 'last-clicked');
@@ -2415,7 +2433,7 @@ class BingoApp {
                     this._lastClickedBall = ball;
                 }
             }
-            if (s.jackpotNumber === num) {
+            if (jackpotSet.has(num)) {
                 ball.classList.add('jackpot');
             }
         });
@@ -2432,8 +2450,7 @@ class BingoApp {
 
         // Jackpot mode always off on slot switch
         this.jackpotMode = false;
-        this.el.jackpotButton.textContent = 'Jackpot';
-        this.el.jackpotButton.classList.remove('active');
+        this.updateJackpotButton();
 
         this.updateRecentNumbers();
         this.updateCounter();
@@ -2459,42 +2476,54 @@ class BingoApp {
         }
     }
 
+    // A click in jackpot mode adds that ball to the jackpot or takes it out
+    // again, and the mode stays open: a game can have as many jackpot numbers
+    // as the caller wants. "Ferdig" closes it (see toggleJackpotMode).
     handleJackpotClick(ball, number) {
-        const isToggleOff = this.slot.jackpotNumber === number;
-        if (isToggleOff) {
-            // Animate circle breaking before removing it
+        const num  = String(number);
+        const list = jackpotList(this.slot);
+        const at   = list.indexOf(num);
+        if (at >= 0) {
+            list.splice(at, 1);
+            // Animate the circle breaking before removing it
             ball.classList.add('jackpot-break');
             setTimeout(() => {
                 ball.classList.remove('jackpot', 'jackpot-break');
+                // Still picking: the ball goes back to being one you can take.
+                if (this.jackpotMode && !ball.classList.contains('clicked') &&
+                    !ball.dataset.skipBall) ball.classList.add('jackpot-highlight');
             }, 400);
+            this.playSound('close');
         } else {
-            this.el.balls.forEach(b => b.classList.remove('jackpot', 'jackpot-break'));
-        }
-        this.slot.jackpotNumber = isToggleOff ? null : number;
-        if (!isToggleOff) {
+            list.push(num);
+            ball.classList.remove('jackpot-highlight', 'jackpot-break');
             ball.classList.add('jackpot');
             this.playSound('call');
         }
-
-        // Capture prevTheme before any state reset
-        const prevTheme = this.jackpotPrevTheme;
-        this.jackpotPrevTheme = null;
-        this.clearJackpotHighlight();
+        this.slot.jackpotNumbers = list;
+        this.updateJackpotButton();
         this.saveSlotToStorage();
         this.bvSendJackpot();
-
-        // Switch back to previous theme if we auto-switched and a number was set
-        if (!isToggleOff && prevTheme) {
-            this.currentTheme = prevTheme;
-            this.saveSlotToStorage();
-            this.applySlotToDOM();
-            this.showJackpotFlash(number);
-        }
     }
 
-    showJackpotFlash(number) {
+    // While picking, the button is both the way out and the tally of what is
+    // set — on a board of 90 balls the set is easy to lose count of.
+    updateJackpotButton() {
+        const btn = this.el.jackpotButton;
+        if (!btn) return;
+        const n = jackpotList(this.slot).length;
+        btn.textContent = this.jackpotMode ? (n ? `Ferdig · ${n}` : 'Ferdig') : 'Jackpot';
+        btn.classList.toggle('active', this.jackpotMode);
+    }
+
+    showJackpotFlash(numbers) {
+        const list = [].concat(numbers).map(String);
+        if (!list.length) return;
+        const txt = list.length > 1
+            ? list.slice(0, -1).join(', ') + ' og ' + list[list.length - 1]
+            : list[0];
         const flash = this.el.jackpotFlash;
-        flash.textContent = `Jackpot satt på ${number} i Spill 4`;
+        flash.textContent = `Jackpot satt på ${txt} i Spill 4`;
         flash.style.display = 'block';
         flash.style.animation = 'none';
         void flash.offsetWidth;
@@ -2530,12 +2559,14 @@ class BingoApp {
             // The fact belongs to the call that is being taken back.
             if (String(this._funFactShownFor) === String(number)) this.hideFunFact();
         } else {
-            // If this is the jackpot number being called, break the circle
-            if (number === this.slot.jackpotNumber) {
+            // If this is one of the jackpot numbers being called, break its
+            // circle — the others stay where they are.
+            if (jackpotList(this.slot).includes(String(number))) {
                 ball.classList.add('jackpot-break');
                 setTimeout(() => {
                     ball.classList.remove('jackpot', 'jackpot-break');
-                    this.slot.jackpotNumber = null;
+                    this.slot.jackpotNumbers =
+                        jackpotList(this.slot).filter(n => n !== String(number));
                     this.saveSlotToStorage();
                     this.bvSendJackpot();
                 }, 400);
@@ -6779,8 +6810,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         const prev = this.jackpotPrevTheme;
         this.jackpotMode = false;
         this.jackpotPrevTheme = null;
-        this.el.jackpotButton.textContent = 'Jackpot';
-        this.el.jackpotButton.classList.remove('active');
+        this.updateJackpotButton();
         this.el.balls.forEach(b => b.classList.remove('jackpot-highlight'));
         if (returnToPrev && prev) {
             this.currentTheme = prev;
@@ -6804,19 +6834,23 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
 
             // Re-apply jackpot state (applySlotToDOM resets it)
             this.jackpotMode = true;
-            this.el.jackpotButton.textContent = 'Avbryt';
-            this.el.jackpotButton.classList.add('active');
-            this.el.balls.forEach(b => b.classList.remove('jackpot'));
-            this.slot.jackpotNumber = null;
+            this.updateJackpotButton();
 
-            // Highlight all unclicked balls
+            // What is already set stays set: the mode is for adding to the
+            // jackpot and taking numbers back out of it, not for starting over.
+            const set = new Set(jackpotList(this.slot));
             this.el.balls.forEach(b => {
-                if (!b.classList.contains('clicked') && !b.dataset.skipBall)
-                    b.classList.add('jackpot-highlight');
+                if (!b.classList.contains('clicked') && !b.dataset.skipBall &&
+                    !set.has(b.dataset.num)) b.classList.add('jackpot-highlight');
             });
         } else {
             this.playSound('cancel');
+            const nums = jackpotList(this.slot);
+            const prev = this.jackpotPrevTheme;
             this.clearJackpotHighlight(true);
+            // Back on another game's board the jackpot balls are out of sight,
+            // so say what was left set.
+            if (prev) this.showJackpotFlash(nums);
         }
     }
 
@@ -8587,14 +8621,19 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         this._bvUpdatePaperHighlights();
     }
 
-    // Broadcast the current jackpot number (game 4 / grey only). Phones use
-    // this to mark the jackpot cell on their game-4 paper.
+    // Broadcast the jackpot numbers (game 4 / grey only). Phones use these to
+    // mark the jackpot cells on their game-4 paper.
     bvSendJackpot() {
         if (!this._bvChannelRef) return;
-        const jp = this.slots.grey ? this.slots.grey.jackpotNumber : null;
+        const list = jackpotList(this.slots.grey)
+            .map(Number).filter(n => Number.isFinite(n));
         this._bvChannelRef.child('jackpot').set({
-            number: jp != null ? Number(jp) : null,
-            ts:     Date.now()
+            // `number` is all a phone running a build from before multiple
+            // jackpots knows to read, so it still gets the first of them
+            // rather than nothing at all.
+            number:  list.length ? list[0] : null,
+            numbers: list,
+            ts:      Date.now()
         });
     }
 
