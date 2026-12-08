@@ -4986,12 +4986,18 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         }
         pop.classList.remove('funfact-pop-floating');
         // Start a touch above the heading so the panel's border doesn't cut
-        // through it, and stop at the column's bottom edge.
-        const top = Math.max(c.top, t.top - 6);
+        // through it, and stop at the column's bottom edge (or the screen's).
+        // On a short screen the heading sits so low that this left the text
+        // no room at all — so the panel grows upward to a usable height,
+        // covering a bit more of the column rather than hiding the fact.
+        const MIN_H  = 300;     // holds a full 200-character fact at the smallest size
+        const bottom = Math.min(c.bottom, window.innerHeight - 8);
+        let top = Math.max(c.top, t.top - 6);
+        if (bottom - top < MIN_H) top = Math.max(c.top, bottom - MIN_H);
         pop.style.left      = Math.round(c.left) + 'px';
         pop.style.width     = Math.round(c.width) + 'px';
         pop.style.top       = Math.round(top) + 'px';
-        pop.style.height    = Math.round(Math.max(120, c.bottom - top)) + 'px';
+        pop.style.height    = Math.round(Math.max(120, bottom - top)) + 'px';
         pop.style.maxHeight = '';
         this.fitFunFactText();
     }
@@ -5006,12 +5012,29 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         const text = this.el.funfactPopText;
         if (!pop || !text || pop.style.display === 'none') return;
         const MIN = 16;
-        const MAX = Math.max(MIN, Math.min(110, pop.clientWidth / 5));
-        text.classList.add('funfact-fitting');
+        // Whole pixels only. With a fractional MAX the search below could
+        // land on lo = 74, hi = 75.6, where the midpoint rounds back down to
+        // lo and the loop never ends — freezing the whole page.
+        const MAX = Math.max(MIN, Math.floor(Math.min(110, pop.clientWidth / 5)));
+        // Styles set inline rather than by stylesheet class, so a browser
+        // holding an older cached style.css can't quietly undo them.
+        // No scrollbar while measuring, so the width is the real one.
+        const ts = text.style;
+        ts.overflow = 'hidden';
+        // Measured, and shown when it fits, with word-splitting OFF. The
+        // stylesheet's pre-wrap + break-word counts the space after a word
+        // as part of it, so a word that only just fits got split in two and
+        // the text gained a line. Once it fits, no word is wider than the
+        // panel, so splitting has nothing left to do anyway.
+        ts.wordBreak = 'normal';
+        ts.overflowWrap = 'normal';
+        // Exact, no slack: a text 1px too tall used to pass, then got a
+        // scrollbar once shown, lost that much width, rewrapped onto one
+        // more line and hung out of sight below the panel.
         const fits = (px) => {
-            text.style.fontSize = px + 'px';
-            return text.scrollHeight <= text.clientHeight + 1
-                && text.scrollWidth  <= text.clientWidth  + 1;
+            ts.fontSize = px + 'px';
+            return text.scrollHeight <= text.clientHeight
+                && text.scrollWidth  <= text.clientWidth;
         };
         let lo = MIN, hi = MAX;
         if (fits(hi)) lo = hi;
@@ -5021,8 +5044,15 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
                 if (fits(mid)) lo = mid; else hi = mid;
             }
         }
-        text.style.fontSize = lo + 'px';
-        text.classList.remove('funfact-fitting');
+        const fitted = fits(lo);
+        // Fitted: kept as measured — no scrollbar to steal width, no word
+        // splitting. Only a fact too long for even the smallest size goes
+        // back to the stylesheet's breaking and scrolling.
+        if (!fitted) {
+            ts.overflow = '';
+            ts.wordBreak = '';
+            ts.overflowWrap = '';
+        }
     }
 
     openFrequencyModal() {

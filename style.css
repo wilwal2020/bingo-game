@@ -5096,7 +5096,8 @@ option.user-sound {
 }
 /* The fact itself. The font size here is only the starting point —
    fitFunFactText sizes it to the panel each time a fact is shown, so a short
-   fact fills the space and a long one still fits. */
+   fact fills the space and a long one still fits. It also sets overflow and
+   word-breaking inline while it measures. */
 .funfact-pop-text {
     flex: 1 1 auto;
     min-height: 0;
@@ -5106,13 +5107,6 @@ option.user-sound {
     color: rgba(255, 255, 255, 0.95);
     white-space: pre-wrap;
     word-break: break-word;
-}
-/* While fitFunFactText measures: no word-splitting, so an over-long word
-   shows up as overflow, and no scrollbar taking width from the text. */
-.funfact-pop-text.funfact-fitting {
-    overflow: hidden;
-    word-break: normal;
-    overflow-wrap: normal;
 }
 .funfact-pop-bar {
     flex-shrink: 0;
