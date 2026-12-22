@@ -1,0 +1,5 @@
+# API keys must never be committed: this folder is pushed to GitHub and served as the site.
+# tools/sfx.mjs reads the ElevenLabs key from ~/.elevenlabs_api_key or ELEVENLABS_API_KEY instead.
+.env
+.env.*
+.elevenlabs_api_key

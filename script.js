@@ -501,7 +501,7 @@ class BingoApp {
         this.settings = {
             progressEnabled: true,
             progressDuration: 14,
-            progressStyle: 'doubleWave',
+            progressStyle: 'honning',
             countdownFixed:  false,
             countdownTime:   '22:08',
             oneWay:          false,
@@ -527,7 +527,11 @@ class BingoApp {
             // in tenths of a second (10 = 1.0 s). Stops a stray keypad tap
             // right after a two-digit entry from sneaking in a bogus call.
             callSafetyDelay: 10,
-            ballAnimStyle: 'spin',
+            ballAnimStyle: 'trommel',
+            countAnimStyle: 'pluss',
+            // Which round of default animations these settings have been given.
+            // See loadFromStorage: a new round replaces the saved choices once.
+            animDefaults: 1,
             gridLayout: 'horizontal',
             volHover:   1,
             volCall:    1,
@@ -696,7 +700,7 @@ class BingoApp {
                 `<div class="color-preset-section" data-theme="${theme}">` +
                 `<div class="color-preset-save-row">` +
                 `<input type="text" class="color-preset-name-input" data-theme="${theme}" placeholder="Navn på fargesett…" maxlength="30">` +
-                `<button class="color-preset-save-btn" data-theme="${theme}">💾 Lagre</button>` +
+                `<button class="color-preset-save-btn" data-theme="${theme}">Lagre</button>` +
                 `</div>` +
                 `<div class="color-preset-list" data-theme="${theme}"></div>` +
                 `</div></div>`;
@@ -856,6 +860,7 @@ class BingoApp {
             settingCallSafetyPlus:       document.getElementById('call-safety-plus'),
             settingCallSafetyMinus:      document.getElementById('call-safety-minus'),
             settingBallAnim:             document.getElementById('setting-ball-anim'),
+            settingCountAnim:            document.getElementById('setting-count-anim'),
             settingGridLayout:           document.getElementById('setting-grid-layout'),
             oddsCells:          document.querySelectorAll('.odds-cell'),
             undoBtnCell:        document.getElementById('undo-btn-cell'),
@@ -1724,11 +1729,13 @@ class BingoApp {
             this.el.settingBallAnim.addEventListener('change', () => {
                 this.settings.ballAnimStyle = this.el.settingBallAnim.value;
                 this.el.bigNumber.dataset.ballAnim = this.settings.ballAnimStyle;
-                // Preview the animation
-                this.el.bigNumber.classList.remove('number-update');
-                void this.el.bigNumber.offsetWidth;
-                this.el.bigNumber.classList.add('number-update');
-                setTimeout(() => this.el.bigNumber.classList.remove('number-update'), 800);
+                this.playBigNumberAnim();   // preview
+                this.saveSettings();
+            });
+        }
+        if (this.el.settingCountAnim) {
+            this.el.settingCountAnim.addEventListener('change', () => {
+                this.settings.countAnimStyle = this.el.settingCountAnim.value;
                 this.saveSettings();
             });
         }
@@ -2109,7 +2116,7 @@ class BingoApp {
         this.el.settingProgress.checked       = s.progressEnabled;
         this.el.settingProgressDur.textContent = s.progressDuration;
         this.el.progressDurRow.style.display  = s.progressEnabled ? '' : 'none';
-        if (this.el.settingProgressStyle) this.el.settingProgressStyle.value = s.progressStyle || 'wave';
+        if (this.el.settingProgressStyle) this.el.settingProgressStyle.value = s.progressStyle || 'honning';
         this.el.settingCountdownFixed.checked = s.countdownFixed;
         this.el.settingCountdownVisible.checked = s.countdownVisible;
         this.el.settingCountdownTime.value    = s.countdownTime;
@@ -2155,8 +2162,9 @@ class BingoApp {
             const v = s.callSafetyDelay ?? 10;
             this.el.settingCallSafety.textContent = v === 0 ? 'Av' : (v / 10).toFixed(1);
         }
-        this.el.bigNumber.dataset.ballAnim = s.ballAnimStyle ?? 'spin';
-        if (this.el.settingBallAnim) this.el.settingBallAnim.value = s.ballAnimStyle ?? 'spin';
+        this.el.bigNumber.dataset.ballAnim = s.ballAnimStyle ?? 'trommel';
+        if (this.el.settingBallAnim) this.el.settingBallAnim.value = s.ballAnimStyle ?? 'trommel';
+        if (this.el.settingCountAnim) this.el.settingCountAnim.value = s.countAnimStyle ?? 'pluss';
         if (this.el.settingGridLayout) this.el.settingGridLayout.value = s.gridLayout || 'horizontal';
         this.applyGridLayout();
         this.el.volHover.value     = s.volHover;
@@ -2370,7 +2378,17 @@ class BingoApp {
         // Load settings
         const savedSettings = localStorage.getItem('bingoSettings');
         if (savedSettings) {
-            try { Object.assign(this.settings, JSON.parse(savedSettings)); } catch(e) {}
+            try {
+                const parsed = JSON.parse(savedSettings);
+                Object.assign(this.settings, parsed);
+                // Every setting is saved together, so a device that has been in
+                // use holds the OLD default animations and would never see the
+                // new ones. Switch it over once; what is picked after that stays.
+                if (parsed.animDefaults === undefined) {
+                    this.settings.progressStyle = 'honning';
+                    this.settings.ballAnimStyle = 'trommel';
+                }
+            } catch(e) {}
         }
         // These two lost their controls in the BingoView modal, so a stale
         // persisted value can no longer be corrected from the UI — pin them.
@@ -2423,7 +2441,9 @@ class BingoApp {
         // Restore ball states
         const jackpotSet = new Set(jackpotList(s));
         this._lastClickedBall = null;
+        this.stopBigNumberAnim();
         this.el.balls.forEach(ball => {
+            BingoFx.clear(ball);
             ball.classList.remove('clicked', 'recently-selected', 'jackpot', 'last-clicked');
             const num = ball.dataset.num;
             if (s.selectedNumbers.includes(num)) {
@@ -2472,7 +2492,7 @@ class BingoApp {
         if (this.jackpotMode) {
             this.handleJackpotClick(ball, number);
         } else {
-            this.handleNormalClick(ball, number);
+            this.handleNormalClick(ball, number, true);
         }
     }
 
@@ -2534,12 +2554,16 @@ class BingoApp {
         }, 3000);
     }
 
-    handleNormalClick(ball, number) {
+    // `tapped` is true for a real tap on the board, as opposed to a number that
+    // was typed, drawn at random or sent from a phone.
+    handleNormalClick(ball, number, tapped = false) {
         const nums = this.slot.selectedNumbers;
         if (nums.includes(number)) {
             if (this.settings.oneWay) return; // one-way: ignore deselect clicks
             this.playSound('close');
             this.slot.selectedNumbers = nums.filter(n => n !== number);
+            BingoFx.clear(ball);
+            this.stopBigNumberAnim();
             ball.classList.remove('clicked', 'recently-selected', 'last-clicked');
             if (this._lastClickedBall === ball) this._lastClickedBall = null;
             // Fall back to the most recent remaining call — deselecting an OLD
@@ -2581,10 +2605,21 @@ class BingoApp {
                 this._lastClickedBall.classList.remove('last-clicked');
             }
             this._lastClickedBall = ball;
-            ball.classList.add('clicked', 'recently-selected', 'last-clicked');
+            ball.classList.add('clicked', 'last-clicked');
+            if (!BingoFx.click(BingoFx.clickStyle, ball)) ball.classList.add('recently-selected');
             this.slot.bigNumber = number;
-            this.el.bigNumberText.textContent = number;
-            this.el.bigNumber.classList.add('number-update');
+            // With Flytur the tapped number flies over to the ball, which waits
+            // for it to land before it changes.
+            const flies = tapped && BingoFx.flies;
+            this.stopBigNumberAnim();
+            if (flies) {
+                this._bigNumberTimer = setTimeout(() => {
+                    this.playBigNumberAnim(number);
+                    this.startBigNumberProgress();
+                }, BingoFx.FLIGHT_MS);
+            } else {
+                this.playBigNumberAnim(number);
+            }
             // If the "Neste spill om" countdown is running, a new call means
             // the next game hasn't actually started yet — cancel the timer.
             this.stopNextGameCountdown();
@@ -2598,11 +2633,8 @@ class BingoApp {
             this.showFunFact(number);
             if (isFirstOfRekke) setTimeout(() => this.playSound('first-rekke'), 80);
             this.checkOvertimeSound();
-            this.startBigNumberProgress();
-            setTimeout(() => {
-                ball.classList.remove('recently-selected');
-                this.el.bigNumber.classList.remove('number-update');
-            }, 800);
+            if (!flies) this.startBigNumberProgress();
+            setTimeout(() => ball.classList.remove('recently-selected'), 800);
         }
         this.updateDisplay();
         this.saveSlotToStorage();
@@ -2623,10 +2655,30 @@ class BingoApp {
         }
     }
 
+    // Brings a new number into the big ball with the chosen animation. Without
+    // a number it replays the animation on the one that is there.
+    playBigNumberAnim(number) {
+        const big  = this.el.bigNumber;
+        const swap = number === undefined ? null
+            : () => { this.el.bigNumberText.textContent = number; };
+        clearTimeout(this._ballAnimTimer);
+        big.classList.remove('number-update');
+        if (BingoFx.newBall(this.settings.ballAnimStyle, big, swap)) return;
+        void big.offsetWidth;
+        big.classList.add('number-update');
+        this._ballAnimTimer = setTimeout(() => big.classList.remove('number-update'), 800);
+    }
+
+    // Ends it early, and drops a number still on its way to the ball.
+    stopBigNumberAnim() {
+        clearTimeout(this._bigNumberTimer);
+        BingoFx.clear(this.el.bigNumber);
+    }
+
     startBigNumberProgress() {
         if (!this.settings.progressEnabled) return;
         const duration  = this.settings.progressDuration;
-        const style     = this.settings.progressStyle || 'wave';
+        const style     = this.settings.progressStyle || 'honning';
         const fill      = this.el.bigNumberFill;
 
         clearTimeout(this._progressTimer);
@@ -2732,6 +2784,9 @@ class BingoApp {
                 ctx.beginPath();
                 ctx.arc(cx, cy, maxR * p + 2, 0, Math.PI * 2);
                 ctx.fill();
+
+            } else if (BingoFx.fill[style]) {
+                BingoFx.fill[style](ctx, w, h, p, elapsed, bigNumberBg);
             }
         };
 
@@ -2755,7 +2810,7 @@ class BingoApp {
     // ── Display Updates ──────────────────────────────
     updateDisplay() {
         this.updateRecentNumbers();
-        this.updateCounter();
+        this.updateCounter(true);
         this.updateChances();
         this.resetInactivityTimer();
         this.cancelResetConfirm();
@@ -2812,7 +2867,9 @@ class BingoApp {
         }
     }
 
-    updateCounter() {
+    // `called` is true when a number was just called or taken back. Only then may
+    // the count animate; a theme switch or new averages just show it.
+    updateCounter(called = false) {
         const count = this.slot.selectedNumbers.length;
         const { threshold, startingPoint } = this.slot.thresholds[this.slot.currentRekke];
 
@@ -2824,12 +2881,17 @@ class BingoApp {
         const outerProgress = Math.min(count / rekke3Threshold, 1);
         this.el.circle.style.setProperty('--outer-progress-angle', `${outerProgress * 360}deg`);
 
-        this.el.circleCount.textContent = count;
+        const style    = this.settings.countAnimStyle;
+        const animated = BingoFx.count(style, this.el.circle, this.el.circleCount,
+                                       called ? this._shownCount : count, count);
+        this._shownCount = count;
         const gameDone = this.slot.loggedRekkes.Rekke3 !== null;
         this.el.circle.classList.toggle('over-average', count > threshold);
         this.el.circle.classList.toggle('game-done', gameDone);
-        this.el.circle.classList.add('count-update');
-        setTimeout(() => this.el.circle.classList.remove('count-update'), 500);
+        if (!animated) {
+            this.el.circle.classList.add('count-update');
+            setTimeout(() => this.el.circle.classList.remove('count-update'), 500);
+        }
 
         const diff = count - threshold;
         this.el.difference.textContent = diff > 0 ? `+${diff}` : `${diff}`;
@@ -3350,7 +3412,8 @@ class BingoApp {
                         'players-modal','player-history-modal','player-delete-modal','add-win-modal',
                         'edit-win-modal',
                         'settings-modal','upload-sound-modal','bingoview-modal',
-                        'funfact-modal','claim-qr-modal'];
+                        'funfact-modal','claim-qr-modal','stats-modal','frequency-modal',
+                        'graph-modal'];
         const anyOpen = modals.some(id => document.getElementById(id).style.display === 'flex');
         if (!anyOpen) document.body.style.overflow = '';
     }
@@ -3919,7 +3982,7 @@ class BingoApp {
         if (winCount > 0) {
             text += `
 
-OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i loggen. Disse forblir i statistikken.`;
+OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} i loggen. Disse forblir i statistikken.`;
         }
         this.el.playerDeleteText.textContent = text;
         this.el.playerDeleteModal.style.display = 'flex';
@@ -3944,6 +4007,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         this.playSound('select');
         this.renderLeaderboard();
         this.el.leaderboardModal.style.display = 'flex';
+        document.body.style.overflow = 'hidden';
     }
 
     openPlayersModal() {
@@ -3954,6 +4018,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
     closeLeaderboard() {
         this.playSound('cancel');
         this.el.leaderboardModal.style.display = 'none';
+        this.restoreBodyScroll();
     }
 
     buildLeaderboardData() {
@@ -4002,7 +4067,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
                     dry ? `<span class="leaderboard-last">Sist seier: ${dry}</span>` : ''
                 }</div>
                 <div class="leaderboard-stats">
-                    <div class="leaderboard-wins">${entry.wins} seier${entry.wins !== 1 ? 'er' : ''}</div>
+                    <div class="leaderboard-wins">${entry.wins} ${entry.wins !== 1 ? 'seirer' : 'seier'}</div>
                     <div class="leaderboard-money">${entry.money.toLocaleString('no-NO')} kr</div>
                 </div>`;
             list.appendChild(item);
@@ -4043,7 +4108,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         this.el.playerHistoryTitle.textContent    = `🏆 ${name}`;
         const drySpell = this._drySpellText(name);
         this.el.playerHistorySubtitle.textContent =
-            `${totalWins} seier${totalWins !== 1 ? 'er' : ''} · ${totalMoney.toLocaleString('no-NO')} kr totalt`
+            `${totalWins} ${totalWins !== 1 ? 'seirer' : 'seier'} · ${totalMoney.toLocaleString('no-NO')} kr totalt`
             + (drySpell ? ` · Sist seier: ${drySpell}` : '');
 
         const list     = this.el.playerHistoryList;
@@ -4070,7 +4135,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
                     const editBtn = src
                         ? `<button class="win-edit-btn" title="Rediger seier" data-src="${src.source}"` +
                           `${src.sessionIdx !== undefined ? ` data-sidx="${src.sessionIdx}"` : ''}` +
-                          ` data-widx="${src.winIdx}">✎</button>`
+                          ` data-widx="${src.winIdx}"><svg class="kp-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13.5 6.5l4 4"/></svg></button>`
                         : '';
                     return `<div class="win-line"><span>${line}</span>${editBtn}</div>`;
                 }).join('');
@@ -4340,11 +4405,13 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         this.playSound('select');
         this.renderStats();
         this.el.statsModal.style.display = 'flex';
+        document.body.style.overflow = 'hidden';
     }
 
     closeStatsModal() {
         this.playSound('cancel');
         this.el.statsModal.style.display = 'none';
+        this.restoreBodyScroll();
     }
 
     renderStats() {
@@ -4769,8 +4836,9 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
                            + (list ? ' has-facts' : '')
                            + (this._funFactEditNum === n ? ' selected' : '');
             cell.dataset.num = n;
-            cell.textContent = n;
-            if (list) {
+            cell.style.setProperty('--n', n);
+            cell.appendChild(document.createElement('b')).textContent = n;
+            if (list && list.length > 1) {   // the stamp itself says "has a fact"
                 const badge = document.createElement('span');
                 badge.className = 'funfact-cell-count';
                 badge.textContent = list.length;
@@ -5058,11 +5126,13 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
     openFrequencyModal() {
         this.playSound('select');
         this.el.frequencyModal.style.display = 'flex';
+        document.body.style.overflow = 'hidden';
         this.renderFrequency();
     }
     closeFrequencyModal() {
         this.playSound('cancel');
         this.el.frequencyModal.style.display = 'none';
+        this.restoreBodyScroll();
     }
     getFrequencyData(scope) {
         const counts = new Array(91).fill(0); // 1..90
@@ -5157,7 +5227,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
             scope === 'last10'      ? 'siste 10 sesjoner' :
                                       'alle sesjoner';
         const displayDesc = {
-            grid:     'Hvor ofte hvert tall (1–90) har blitt trukket. Varmere farge = oftere.',
+            grid:     'Hvor ofte hvert tall (1–90) har blitt trukket. Sterkere farge = oftere.',
             bars:     'Hvor mange ganger hvert tall har blitt trukket, som søyler.',
             decades:  'Snitt antall kall per tall innen hvert tiår (1–9, 10–19 …).',
             topbottom:'De 10 mest og 10 minst trukne tallene.',
@@ -5184,7 +5254,9 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
             for (let n = 1; n <= 90; n++) {
                 const cell = document.createElement('div');
                 cell.className = 'freq-cell';
-                cell.style.backgroundColor = this._freqColor(counts[n], max);
+                const heat = window.BingoPanels?.heat(counts[n], max, Math.min(...counts.slice(1)));
+                cell.style.backgroundColor = heat ? heat.bg : this._freqColor(counts[n], max);
+                if (heat) cell.style.color = heat.fg;
                 cell.title = `Tall ${n}: ${counts[n]} kall`;
                 cell.innerHTML = `<div>${n}</div><div class="freq-cell-count">${counts[n]}</div>`;
                 grid.appendChild(cell);
@@ -5738,6 +5810,8 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         const ball = this.el.ballMap.get(lastNum);
         if (ball) {
             this.slot.selectedNumbers = nums.slice(0, -1);
+            BingoFx.clear(ball);
+            this.stopBigNumberAnim();
             ball.classList.remove('clicked', 'recently-selected', 'last-clicked');
             if (this._lastClickedBall === ball) this._lastClickedBall = null;
             // Re-mark new last as last-clicked
@@ -6042,7 +6116,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         for (let i = 0; i <= STEPS; i++) {
             const y = pad.top + (gH / STEPS) * i;
             ctx.lineWidth = 1;
-            ctx.strokeStyle = i === STEPS ? 'rgba(255,255,255,.30)' : 'rgba(255,255,255,.11)';
+            ctx.strokeStyle = i === STEPS ? 'rgba(255,255,255,.4)' : (window.BingoPanels?.rule() || 'rgba(255,255,255,.11)');
             ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + gW, y); ctx.stroke();
             const val = o.maxV - ((o.maxV - o.minV) / STEPS) * i;
             ctx.fillStyle = 'rgba(255,255,255,.62)'; ctx.font = '13px Trebuchet MS';
@@ -6174,7 +6248,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         });
         const typeInfo = document.createElement('div');
         typeInfo.style.cssText = 'width:100%;text-align:center;font-size:.78rem;color:rgba(255,255,255,.45);margin-top:6px';
-        typeInfo.textContent = 'Linje = ' + this._graphAvgLabel() + '   ·   prikker = enkeltsesjoner';
+        typeInfo.textContent = 'Linje: ' + this._graphAvgLabel() + '. Prikker: enkeltsesjoner.';
         legend.appendChild(typeInfo);
     }
     // Blocks-in-play per session, over time. Self-contained: own y-scale, a
@@ -6199,7 +6273,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         }
         const maxV = Math.max(25, Math.ceil((Math.max(...vals) * 1.12) / 25) * 25);
         const minV = 0;
-        const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent-color').trim() || '#F1B924';
+        const accent = getComputedStyle(document.body).getPropertyValue('--accent-color').trim() || '#F1B924';
 
         const F = this._graphFrame(ctx, W, H, {
             minV, maxV, labels, n: sessions.length,
@@ -6262,7 +6336,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         legend.appendChild(item);
         const typeInfo = document.createElement('div');
         typeInfo.style.cssText = 'width:100%;text-align:center;font-size:.78rem;color:rgba(255,255,255,.45);margin-top:6px';
-        typeInfo.textContent = 'Linje = ' + this._graphAvgLabel() + '   ·   prikker = enkeltsesjoner';
+        typeInfo.textContent = 'Linje: ' + this._graphAvgLabel() + '. Prikker: enkeltsesjoner.';
         legend.appendChild(typeInfo);
     }
 
@@ -6406,8 +6480,8 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
         const expStr = odds.expected.toFixed(odds.expected < 1 ? 2 : 1);
         this.el.winOddsResult.innerHTML =
             '<strong>~' + pctStr + '%</strong> sjanse for minst \u00e9n premie '
-            + '<span class="win-odds-sub">\u00b7 ca. 1 av ' + oneIn.toFixed(1) + ' kvelder '
-            + '\u00b7 ~' + expStr + ' av 12 premier i snitt</span>';
+            + '<span class="win-odds-sub">Ca. 1 av ' + oneIn.toFixed(1) + ' kvelder, '
+            + '~' + expStr + ' av 12 premier i snitt</span>';
     }
 
 
@@ -6440,6 +6514,17 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
             dynAvgs[2] !== null ? dynAvgs[2] : 57,
         ];
 
+        const head = document.createElement('div');
+        head.className = 'session-list-head';
+        ['Dato', ...GAME_THEMES.map(t => GAME_NAMES[t]), 'Blokker'].forEach((text, i) => {
+            const cell = document.createElement('span');
+            cell.textContent = text;
+            const theme = GAME_THEMES[i - 1];
+            if (theme) cell.style.color = this.themeColors[theme]?.accent || THEME_COLORS[theme];
+            head.appendChild(cell);
+        });
+        list.appendChild(head);
+
         // Newest first
         [...sessions].reverse().forEach((session, reversedIdx) => {
             const realIdx    = sessions.length - 1 - reversedIdx;
@@ -6463,18 +6548,20 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
                 item.classList.toggle('expanded');
             });
 
-            // Crown icon for sessions with winners
-            if (hasWinners) {
-                const crown = document.createElement('span');
-                crown.className   = 'session-winner-crown';
-                crown.textContent = '👑';
-                item.appendChild(crown);
-            }
-
-            // Date
+            // Date, and who won
             const dateEl = document.createElement('div');
             dateEl.className   = 'session-item-date';
             dateEl.textContent = dateStr;
+            if (hasWinners) {
+                const names = [...new Set(session.winners.map(w => w.name))];
+                const line  = document.createElement('div');
+                line.className = 'session-item-names';
+                line.innerHTML = '<svg viewBox="0 0 24 19" aria-hidden="true"><path d="M1 4l5.5 4.5L12 0l5.5 8.5L23 4l-2.2 11H3.2zM3.2 16.5h17.6V19H3.2z"/></svg><span></span>';
+                line.lastChild.textContent = names.length > 3
+                    ? `${names.slice(0, 2).join(', ')} og ${names.length - 2} til`
+                    : names.join(', ').replace(/, ([^,]*)$/, ' og $1');
+                dateEl.appendChild(line);
+            }
             item.appendChild(dateEl);
 
             // Game values
@@ -6487,6 +6574,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
 
                 const gameEl = document.createElement('div');
                 gameEl.className = 'session-item-game';
+                gameEl.style.gridColumn = gi + 2;
 
                 const dot = document.createElement('span');
                 dot.className = 'session-item-game-dot';
@@ -6505,9 +6593,15 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
                         span.textContent = '–';
                         span.style.color = 'rgba(255,255,255,.3)';
                     }
+                    if (hasWinners && session.winners.some(w =>
+                            w.game === theme && w.rekke === `Rekke${ri + 1}`)) {
+                        span.classList.add('session-value-won');
+                        span.style.color = '';
+                    }
                     gameEl.appendChild(span);
                     if (ri < 2) {
                         const sep = document.createElement('span');
+                        sep.className = 'session-sep';
                         sep.textContent = ' · ';
                         sep.style.color = 'rgba(255,255,255,.3)';
                         gameEl.appendChild(sep);
@@ -6541,7 +6635,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
 
             const editBtn = document.createElement('button');
             editBtn.className = 'session-item-action-btn session-item-edit-btn';
-            editBtn.textContent = '✏';
+            editBtn.innerHTML = '<svg class="kp-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13.5 6.5l4 4"/></svg>';
             editBtn.title = 'Rediger';
             editBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -6551,7 +6645,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
 
             const deleteBtn = document.createElement('button');
             deleteBtn.className = 'session-item-action-btn session-item-delete-btn';
-            deleteBtn.textContent = '🗑';
+            deleteBtn.innerHTML = '<svg class="kp-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>';
             deleteBtn.title = 'Slett';
             deleteBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -6570,7 +6664,7 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
                 const winnerLines = session.winners.map((w, wi) => {
                     const splitText = w.split > 1 ? ` (1/${w.split})` : '';
                     return `<div class="win-line"><span>🏆 <strong>${this._escapeHtml(w.name)}</strong> · ${this._escapeHtml(w.gameName)} · ${w.rekke.replace('Rekke','Rekke ')} · ${w.prize} kr${splitText}</span>` +
-                           `<button class="win-edit-btn" title="Rediger seier" data-widx="${wi}">✎</button></div>`;
+                           `<button class="win-edit-btn" title="Rediger seier" data-widx="${wi}"><svg class="kp-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13.5 6.5l4 4"/></svg></button></div>`;
                 }).join('');
                 details.innerHTML = winnerLines;
                 details.querySelectorAll('.win-edit-btn').forEach(btn => {
@@ -7918,8 +8012,8 @@ OBS: ${name} har ${winCount} registrerte seier${winCount !== 1 ? 'er' : ''} i lo
             this._loadQRCodeLib().then(() => {
                 new QRCode(qrEl, {
                     text:         bvUrl,
-                    width:        160,
-                    height:       160,
+                    width:        272,
+                    height:       272,
                     colorDark:    '#000000',
                     colorLight:   '#ffffff',
                     correctLevel: QRCode.CorrectLevel.M
@@ -9960,14 +10054,25 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
             { key: 'scanlines',     label: 'Skannelinjer',        desc: 'Diskret CRT-linjetekstur',
               sliders: [{ key: 'scanlinesIntensity', label: 'Styrke',    min: 5,  max: 100, step: 5   }] },
         ]},
+        // An item with only `options` has no on/off switch: the menu is the row.
+        { group: 'Tallene på brettet', items: [
+            { key: 'numHover',      label: 'Musen over et tall',   desc: 'Vises bare med mus, ikke på iPad',
+              options: [['voks', 'Voks'], ['kule', 'Kule'], ['loft', 'Løft'], ['naboer', 'Naboer']] },
+            { key: 'numClick',      label: 'Når et tall klikkes',  desc: 'Bevegelsen til selve tallet',
+              options: [['glimt', 'Glimt'], ['stempel', 'Stempel'], ['snu', 'Snu']] },
+        ]},
         { group: 'Klikk-effekter', items: [
-            { key: 'ballRipple',    label: 'Klikk-ring',          desc: 'Ekspanderende ring ved ballklikk' },
+            { key: 'ballRipple',    label: 'Klikk-ring',          desc: 'Tegnes rundt tallet du klikker på',
+              style: { key: 'ballRippleStyle', options: [['ring', 'Enkel ring'], ['tusjring', 'Tusjring'], ['solstraler', 'Solstråler']] } },
             { key: 'ballBurst',     label: 'Partikkeleksplosjon',  desc: 'Partikler spruter ut ved klikk',
+              style: { key: 'ballBurstStyle', options: [['prikker', 'Prikker'], ['stjerner', 'Stjerner'], ['blekksprut', 'Blekksprut'], ['gnister', 'Gnister'], ['innsug', 'Innsug']] },
               sliders: [{ key: 'ballBurstCount',     label: 'Antall',    min: 4,  max: 30,  step: 2   }] },
-            { key: 'ghostNumber',   label: 'Tallspøkelse',         desc: 'Tall flyter opp ved nytt kall' },
+            { key: 'ghostNumber',   label: 'Tallspøkelse',         desc: 'En kopi av tallet forlater brettet ved nytt kall',
+              style: { key: 'ghostNumberStyle', options: [['flyter', 'Flyter opp'], ['flytur', 'Flytur til ballen'], ['ekko', 'Ekko']] } },
         ]},
         { group: 'Vinnere', items: [
-            { key: 'confetti',      label: 'Konfetti',             desc: 'Fargeregn når vinner logges',
+            { key: 'confetti',      label: 'Konfetti',             desc: 'Vises når en vinner logges',
+              style: { key: 'confettiStyle', options: [['regn', 'Fargeregn'], ['kanoner', 'Kanoner'], ['serpentiner', 'Serpentiner']] },
               sliders: [{ key: 'confettiCount',      label: 'Mengde',    min: 20, max: 200, step: 10  }] },
         ]},
     ];
@@ -9976,10 +10081,11 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
         particles: true,        particlesDensity: 65,
         vignette: true,         vignetteIntensity: 52,
         scanlines: true,        scanlinesIntensity: 35,
-        ballRipple: true,
-        ballBurst: true,        ballBurstCount: 14,
-        ghostNumber: true,
-        confetti: true,         confettiCount: 100,
+        numHover: 'naboer',     numClick: 'stempel',
+        ballRipple: true,       ballRippleStyle: 'solstraler',
+        ballBurst: true,        ballBurstStyle: 'stjerner',     ballBurstCount: 14,
+        ghostNumber: true,      ghostNumberStyle: 'ekko',
+        confetti: true,         confettiStyle: 'serpentiner',   confettiCount: 100,
     };
 
     let S = { ...DEFAULTS };
@@ -10016,6 +10122,10 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
             S.vignette  ? (S.vignetteIntensity  / 100).toFixed(2)  : '0');
         root.style.setProperty('--flare-scanlines',
             S.scanlines ? (S.scanlinesIntensity  / 1000).toFixed(4) : '0');
+
+        BingoFx.setHover(S.numHover);
+        BingoFx.clickStyle = S.numClick;
+        BingoFx.flies      = S.ghostNumber && S.ghostNumberStyle === 'flytur';
 
         cachedRGB = hexToRgb(getAccent());
 
@@ -10144,6 +10254,45 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
 
     ensureLoopRunning();
 
+    // The three click effects, drawn around the point (cx, cy) on screen.
+    function playRing(cx, cy) {
+        const ring = BingoFx.ring[S.ballRippleStyle];
+        if (ring) { ring(cx, cy); return; }
+        const el = document.createElement('div');
+        el.className     = 'flare-ripple';
+        el.style.cssText = `left:${cx}px;top:${cy}px`;
+        document.body.appendChild(el);
+        el.addEventListener('animationend', () => el.remove(), { once: true });
+    }
+
+    function playBurst(cx, cy) {
+        const N     = S.ballBurstCount;
+        const burst = BingoFx.burst[S.ballBurstStyle];
+        if (burst) { burst(cx, cy, N); return; }
+        for (let i = 0; i < N; i++) {
+            const angle = (i / N) * Math.PI * 2 + Math.random() * 0.4;
+            const dist  = Math.random() * 55 + 18;
+            const size  = Math.random() * 4 + 2;
+            const dot   = document.createElement('div');
+            dot.className     = 'flare-burst-dot';
+            dot.style.cssText = `left:${cx}px;top:${cy}px;width:${size}px;height:${size}px;`
+                              + `--tx:${Math.cos(angle)*dist}px;--ty:${Math.sin(angle)*dist}px`;
+            document.body.appendChild(dot);
+            dot.addEventListener('animationend', () => dot.remove(), { once: true });
+        }
+    }
+
+    function playGhost(cx, cy, top, num) {
+        const ghostFx = BingoFx.ghost[S.ghostNumberStyle];
+        if (ghostFx) { ghostFx(cx, cy, num, document.getElementById('big-number')); return; }
+        const ghost = document.createElement('div');
+        ghost.className    = 'flare-ghost';
+        ghost.textContent  = num;
+        ghost.style.cssText = `left:${cx}px;top:${top}px`;
+        document.body.appendChild(ghost);
+        ghost.addEventListener('animationend', () => ghost.remove(), { once: true });
+    }
+
     document.addEventListener('click', e => {
         const ball = e.target.closest?.('.balls');
         if (!ball) return;
@@ -10151,40 +10300,14 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
         const cx   = rect.left + rect.width  / 2;
         const cy   = rect.top  + rect.height / 2;
 
-        if (S.ballRipple) {
-            const el = document.createElement('div');
-            el.className     = 'flare-ripple';
-            el.style.cssText = `left:${cx}px;top:${cy}px`;
-            document.body.appendChild(el);
-            el.addEventListener('animationend', () => el.remove(), { once: true });
-        }
-
-        if (S.ballBurst) {
-            const N = S.ballBurstCount;
-            for (let i = 0; i < N; i++) {
-                const angle = (i / N) * Math.PI * 2 + Math.random() * 0.4;
-                const dist  = Math.random() * 55 + 18;
-                const size  = Math.random() * 4 + 2;
-                const dot   = document.createElement('div');
-                dot.className     = 'flare-burst-dot';
-                dot.style.cssText = `left:${cx}px;top:${cy}px;width:${size}px;height:${size}px;`
-                                  + `--tx:${Math.cos(angle)*dist}px;--ty:${Math.sin(angle)*dist}px`;
-                document.body.appendChild(dot);
-                dot.addEventListener('animationend', () => dot.remove(), { once: true });
-            }
-        }
+        if (S.ballRipple) playRing(cx, cy);
+        if (S.ballBurst)  playBurst(cx, cy);
 
         if (S.ghostNumber) {
             setTimeout(() => {
                 if (!ball.classList.contains('clicked')) return;
                 const num = ball.dataset.num || ball.textContent.trim();
-                if (!num) return;
-                const ghost = document.createElement('div');
-                ghost.className    = 'flare-ghost';
-                ghost.textContent  = num;
-                ghost.style.cssText = `left:${cx}px;top:${rect.top}px`;
-                document.body.appendChild(ghost);
-                ghost.addEventListener('animationend', () => ghost.remove(), { once: true });
+                if (num) playGhost(cx, cy, rect.top, num);
             }, 0);
         }
     });
@@ -10196,6 +10319,7 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
 
     function spawnConfetti() {
         const count = S.confettiCount;
+        if (BingoFx.confetti(S.confettiStyle, count)) return;
         let i = 0;
         function next() {
             if (i >= count) return;
@@ -10234,8 +10358,15 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
     );
     function sliderUnit(key) { return SLIDER_UNITS.get(key) ?? ''; }
 
+    function selectHTML(key, options) {
+        return `<select class="session-input flare-sel" data-key="${key}" style="width:160px;">`
+             + options.map(([v, label]) =>
+                   `<option value="${v}" ${S[key] === v ? 'selected' : ''}>${label}</option>`).join('')
+             + '</select>';
+    }
+
     function buildPanelHTML() {
-        let h = '<h3 class="settings-panel-title">✨ Visuelle effekter</h3>';
+        let h = '<h3 class="settings-panel-title">Effekter</h3>';
         for (const sec of SCHEMA) {
             h += `<div class="flare-group-label">${sec.group}</div>`;
             for (const item of sec.items) {
@@ -10245,12 +10376,21 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
                       <span>${item.label}</span>
                       <span class="settings-desc">${item.desc}</span>
                     </div>
+                    ${item.options ? selectHTML(item.key, item.options) : `
                     <label class="settings-toggle">
                       <input type="checkbox" class="flare-chk" data-key="${item.key}"
                              ${S[item.key] ? 'checked' : ''}>
                       <span class="settings-toggle-track"></span>
-                    </label>
+                    </label>`}
                   </div>`;
+                if (item.style) {
+                    h += `
+                      <div class="settings-row flare-sl-row" data-parent="${item.key}"
+                           ${S[item.key] ? '' : 'style="display:none"'}>
+                        <span class="settings-desc" style="flex:1;padding-left:8px">↳ Stil</span>
+                        ${selectHTML(item.style.key, item.style.options)}
+                      </div>`;
+                }
                 if (item.sliders) {
                     for (const sl of item.sliders) {
                         const hidden = S[item.key] ? '' : 'style="display:none"';
@@ -10289,6 +10429,15 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
              .forEach(r => r.style.display = visible ? '' : 'none');
     }
 
+    // Shows a newly chosen style right away, beside the menu it was chosen in.
+    function previewStyle(sel) {
+        const r = sel.getBoundingClientRect(), cx = r.left - 60, cy = r.top + r.height / 2;
+        if (sel.dataset.key === 'ballRippleStyle')  playRing(cx, cy);
+        if (sel.dataset.key === 'ballBurstStyle')   playBurst(cx, cy);
+        if (sel.dataset.key === 'ghostNumberStyle') playGhost(cx, cy, r.top, '42');
+        if (sel.dataset.key === 'confettiStyle')    spawnConfetti();
+    }
+
     function wirePanel(panel) {
         panel.querySelectorAll('.flare-chk').forEach(chk => {
             chk.addEventListener('change', () => {
@@ -10297,6 +10446,15 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
                 syncSliderRow(panel, key, chk.checked);
                 saveSettings();
                 applyAllSettings();
+            });
+        });
+
+        panel.querySelectorAll('.flare-sel').forEach(sel => {
+            sel.addEventListener('change', () => {
+                S[sel.dataset.key] = sel.value;
+                saveSettings();
+                applyAllSettings();
+                previewStyle(sel);
             });
         });
 
@@ -10318,6 +10476,7 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
                 chk.checked = S[chk.dataset.key];
                 syncSliderRow(panel, chk.dataset.key, chk.checked);
             });
+            panel.querySelectorAll('.flare-sel').forEach(sel => { sel.value = S[sel.dataset.key]; });
             panel.querySelectorAll('.flare-range').forEach(rng => {
                 rng.value = S[rng.dataset.key];
                 const valEl = panel.querySelector(`.flare-val[data-key="${rng.dataset.key}"]`);
@@ -10335,7 +10494,7 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
         const btn = document.createElement('button');
         btn.className    = 'settings-nav-item';
         btn.dataset.panel = 'sg-flare';
-        btn.textContent  = '✨ Effekter';
+        btn.textContent  = 'Effekter';
         const spacer = nav.querySelector('.settings-nav-spacer');
         spacer ? nav.insertBefore(btn, spacer) : nav.appendChild(btn);
 

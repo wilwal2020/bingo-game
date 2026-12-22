@@ -6,7 +6,8 @@
     <meta name="theme-color" content="#101c2d">
     <title>Geithus Bingo</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="style.css?v=17">
+    <link rel="stylesheet" href="style.css?v=19">
+    <link rel="stylesheet" href="panels.css?v=1">
 </head>
 <body>
 
@@ -288,8 +289,7 @@
             <h2 class="modal-title">Slett spiller?</h2>
             <p class="modal-text" id="player-delete-text" style="font-size:1rem;color:rgba(255,255,255,.7);margin-bottom:20px;"></p>
             <div class="modal-buttons">
-                <button class="modal-btn modal-btn-yes" id="player-delete-confirm"
-                        style="background:#ff4444;border-color:#ff4444;color:white">Slett</button>
+                <button class="modal-btn modal-btn-danger" id="player-delete-confirm">Slett</button>
                 <button class="modal-btn modal-btn-no" id="player-delete-cancel">Avbryt</button>
             </div>
         </div>
@@ -401,7 +401,7 @@
     <!-- EDIT WIN MODAL -->
     <div class="modal-overlay" id="edit-win-modal" style="display:none">
         <div class="modal modal-wide">
-            <h2 class="modal-title">✏ Rediger seier</h2>
+            <h2 class="modal-title">Rediger seier</h2>
             <p class="modal-subtitle" id="edit-win-subtitle"></p>
 
             <div class="edit-win-form">
@@ -473,8 +473,7 @@
                 Du har ulagrede endringer. Vil du lukke uten å lagre?
             </p>
             <div class="modal-buttons">
-                <button class="modal-btn modal-btn-yes" id="unsaved-discard"
-                        style="background:#ff4444;border-color:#ff4444;color:white">Lukk uten å lagre</button>
+                <button class="modal-btn modal-btn-danger" id="unsaved-discard">Lukk uten å lagre</button>
                 <button class="modal-btn modal-btn-no" id="unsaved-cancel">Avbryt</button>
             </div>
         </div>
@@ -488,7 +487,7 @@
                 Dette sletter kuler, rekke-fremgang og loggede rekker for alle 4 spill.
             </p>
             <div class="modal-buttons">
-                <button class="modal-btn modal-btn-yes" id="reset-all-confirm">Nullstill</button>
+                <button class="modal-btn modal-btn-danger" id="reset-all-confirm">Nullstill</button>
                 <button class="modal-btn modal-btn-no" id="reset-all-cancel">Avbryt</button>
             </div>
         </div>
@@ -570,10 +569,10 @@
                     <button class="rekke-adjust-btn" id="win-odds-minus" type="button">−</button>
                     <input type="number" id="win-odds-input" class="session-input win-odds-input"
                            min="1" value="1" title="Hvor mange blokker du har">
+                    <button class="rekke-adjust-btn" id="win-odds-plus" type="button">+</button>
                     <label class="win-odds-label" for="win-odds-input">blokk(er), av</label>
                     <span class="win-odds-total" id="win-odds-total">—</span>
                     <span class="win-odds-label">i snitt</span>
-                    <button class="rekke-adjust-btn" id="win-odds-plus" type="button">+</button>
                 </div>
                 <div class="win-odds-result" id="win-odds-result">—</div>
             </div>
@@ -618,7 +617,7 @@
             <h2 class="modal-title">Slett sesjon?</h2>
             <p class="modal-text" id="delete-modal-text" style="font-size:1rem;color:rgba(255,255,255,.7);margin-bottom:20px;"></p>
             <div class="modal-buttons">
-                <button class="modal-btn modal-btn-yes" id="delete-confirm" style="background-color:#ff4444;border-color:#ff4444;color:white">Slett</button>
+                <button class="modal-btn modal-btn-danger" id="delete-confirm">Slett</button>
                 <button class="modal-btn modal-btn-no" id="delete-cancel">Avbryt</button>
             </div>
         </div>
@@ -657,7 +656,7 @@
     <!-- LAGRE SESJON SUGGESTION MODAL -->
     <div class="modal-overlay" id="suggest-save-modal" style="display:none">
         <div class="modal">
-            <h2 class="modal-title">Sesjon fullført! 🎉</h2>
+            <h2 class="modal-title">Sesjon fullført!</h2>
             <p class="modal-text" style="font-size:1rem;color:rgba(255,255,255,.7);margin-bottom:20px;">
                 Alle 4 spill er fullført. Vil du lagre sesjonen nå?
             </p>
@@ -680,16 +679,16 @@
                     <div class="settings-nav-title">Innstillinger</div>
                     <button class="settings-nav-item active" data-panel="sg-progress" data-label="Bingoball">Bingoball</button>
                     <button class="settings-nav-item" data-panel="sg-countdown" data-label="Nedtelling">Nedtelling</button>
-                    <button class="settings-nav-item" data-panel="sg-gameplay" data-label="Spillinnstillinger">Spillinnstillinger</button>
-                    <button class="settings-nav-item" data-panel="sg-sound" data-label="Lydeffekter">Lydeffekter</button>
-                    <button class="settings-nav-item" data-panel="sg-themecolors" data-label="Spillfarger">🎨 Spillfarger</button>
+                    <button class="settings-nav-item" data-panel="sg-gameplay" data-label="Spillinnstillinger">Spill</button>
+                    <button class="settings-nav-item" data-panel="sg-sound" data-label="Lydeffekter">Lyd</button>
+                    <button class="settings-nav-item" data-panel="sg-themecolors" data-label="Spillfarger">Farger</button>
                     <div class="settings-nav-spacer"></div>
                     <div class="settings-io-menu">
                         <button class="settings-io-toggle" id="settings-io-toggle">⬆⬇ Eksporter / Importer</button>
                         <div class="settings-io-dropdown" id="settings-io-dropdown">
-                            <button class="viewer-io-item" id="settings-export-btn">⬆ Eksporter</button>
+                            <button class="viewer-io-item" id="settings-export-btn">Eksporter</button>
                             <label class="viewer-io-item" style="cursor:pointer">
-                                ⬇ Importer
+                                Importer
                                 <input type="file" id="settings-import-file" accept=".json,application/json" style="display:none">
                             </label>
                         </div>
@@ -734,6 +733,11 @@
                             <select id="setting-progress-style" class="session-input" style="width:160px;">
                                 <option value="wave">Bølge</option>
                                 <option value="doubleWave">Dobbel bølge</option>
+                                <option value="trippel">Trippel bølge</option>
+                                <option value="donning">Dønning</option>
+                                <option value="skum">Skumtopp</option>
+                                <option value="mote">Møte</option>
+                                <option value="honning">Honning</option>
                                 <option value="radialCW">Radial (med solen)</option>
                                 <option value="radialCCW">Radial (mot solen)</option>
                                 <option value="iris">Iris</option>
@@ -752,6 +756,22 @@
                                 <option value="shockwave">Shockwave</option>
                                 <option value="ripple">Ripple</option>
                                 <option value="orbit">Orbit</option>
+                                <option value="trommel">Trommel</option>
+                                <option value="dropp">Dropp</option>
+                                <option value="kapsel">Kapsel</option>
+                                <option value="glans">Glans</option>
+                            </select>
+                        </div>
+                        <div class="settings-row">
+                            <div class="settings-label">
+                                <span>Teller-animasjon</span>
+                                <span class="settings-desc">Når «Tall som har gått» øker med én</span>
+                            </div>
+                            <select id="setting-count-anim" class="session-input" style="width:130px;">
+                                <option value="dunk">Dunk (original)</option>
+                                <option value="teller">Teller</option>
+                                <option value="pluss">Pluss én</option>
+                                <option value="straler">Stråler</option>
                             </select>
                         </div>
                         <div class="settings-row">
@@ -1304,15 +1324,17 @@
                 </div>
             </div>
 
-            <div class="bv-custom-code-row" style="margin-top:8px;display:flex;align-items:center;gap:8px;">
-                <label style="font-size:0.8rem;color:#aaa;white-space:nowrap;">Egendefinert kode:</label>
-                <input id="bv-custom-code" type="text" maxlength="6" placeholder="La stå tom for tilfeldig"
-                       autocomplete="off" spellcheck="false" style="flex:1;background:#1a1a1a;border:1px solid #333;border-radius:6px;padding:6px 10px;color:#fff;font-family:'IBM Plex Mono',monospace;font-size:0.85rem;letter-spacing:0.12em;text-transform:uppercase;">
-                <button id="bv-apply-code" style="background:#2e6db4;color:#fff;border:none;border-radius:6px;padding:6px 14px;font-size:0.8rem;cursor:pointer;white-space:nowrap;">Bruk</button>
+            <div class="bv-custom-code-row">
+                <label for="bv-custom-code">Egendefinert kode</label>
+                <div>
+                    <input id="bv-custom-code" class="session-input" type="text" maxlength="6" placeholder="Tom = tilfeldig"
+                           autocomplete="off" spellcheck="false">
+                    <button id="bv-apply-code" class="modal-btn" type="button">Bruk</button>
+                </div>
             </div>
 
             <!-- Highlight settings — tucked into a dropdown so the modal opens tidy -->
-            <details class="bv-settings-dropdown">
+            <details class="bv-settings-dropdown" open>
                 <summary class="bv-settings-summary">Innstillinger</summary>
                 <div class="bv-settings-section">
                     <div class="bv-settings-row">
@@ -1324,7 +1346,7 @@
                     </div>
                     <div class="bv-settings-row" id="bv-call-timer-row">
                         <div class="bv-settings-label">Sekunder per tall
-                            <span style="display:block;font-size:0.72rem;color:#888;margin-top:2px;">Lengden på nedtellingen — hver telefon slår den på selv</span>
+                            <span>Lengden på nedtellingen — hver telefon slår den på selv</span>
                         </div>
                         <div class="settings-stepper">
                             <button type="button" class="rekke-adjust-btn" id="bv-call-timer-minus">−</button>
@@ -1334,7 +1356,7 @@
                     </div>
                     <div class="bv-settings-row">
                         <div class="bv-settings-label">Puls på tall som mangler to
-                            <span style="display:block;font-size:0.72rem;color:#888;margin-top:2px;">Tallet selv pulserer når noen mangler to tall — ingen ring</span>
+                            <span>Tallet selv pulserer når noen mangler to tall — ingen ring</span>
                         </div>
                         <label class="settings-toggle">
                             <input type="checkbox" id="bv-two-away-pulse" checked>
@@ -1377,7 +1399,7 @@
             <div class="error-log-list" id="error-log-list"></div>
             <div class="modal-buttons" style="margin-top:14px">
                 <button class="modal-btn session-action-btn session-edit-btn" id="error-log-copy">Kopier</button>
-                <button class="modal-btn session-action-btn session-edit-btn" id="error-log-clear" style="background:#ff4444;border-color:#ff4444;color:white">Tøm</button>
+                <button class="modal-btn modal-btn-danger" id="error-log-clear">Tøm</button>
                 <button class="modal-btn modal-btn-no" id="error-log-close">Lukk</button>
             </div>
         </div>
@@ -1540,6 +1562,8 @@
       <div class="funfact-pop-hint">Klikk for å lukke</div>
     </div>
 
-    <script src="script.js?v=19" defer></script>
+    <script src="animations.js?v=1" defer></script>
+    <script src="script.js?v=21" defer></script>
+    <script src="panels.js?v=1" defer></script>
 </body>
 </html>

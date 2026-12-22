@@ -329,6 +329,7 @@ body.layout-vertical #jackpot-btn-cell {
    so hovering at the edge can't oscillate between hover/unhover. */
 .ball-inner {
     display: inline-block;
+    position: relative;      /* keeps the digit above the ink of "Stempel" */
     transition: transform .3s ease;
     transform-origin: center;
     pointer-events: none;
@@ -348,6 +349,76 @@ body.layout-vertical #jackpot-btn-cell {
     .balls:not(.spacer):not(.clicked):not(.grid-btn-cell):hover .ball-inner {
         transform: none;
     }
+}
+
+/* Hover styles — data-num-hover on <html>, set in the "Effekter" settings.
+   Without one of these the rules above apply ("Voks"). */
+@media (hover: hover) {
+    /* Kule: the number turns into a rolling bingo ball */
+    html[data-num-hover="kule"] .ball-inner { isolation: isolate; }
+    html[data-num-hover="kule"] .ball-inner::before {
+        content:       '';
+        position:      absolute;
+        left:          50%;
+        top:           50%;
+        width:         2.26em;
+        height:        2.26em;
+        margin:        -1.13em;
+        z-index:       -1;
+        border-radius: 50%;
+        background:    radial-gradient(circle at 34% 24%, rgba(255,255,255,.55) 0 7%, transparent 16%),
+                       radial-gradient(circle, #fff 0 57%, var(--accent-color) 60%);
+        transform:     scale(0);
+        transition:    transform .32s cubic-bezier(.34,1.56,.64,1);
+    }
+    html[data-num-hover="kule"] .balls:not(.spacer):not(.clicked):not(.grid-btn-cell):hover {
+        color:               var(--primary-color);
+        transition-duration: .1s;
+    }
+    html[data-num-hover="kule"] .balls:not(.spacer):not(.clicked):not(.grid-btn-cell):hover .ball-inner {
+        transform: scale(.84);
+        animation: hoverKule .45s cubic-bezier(.2,.9,.3,1.2);
+    }
+    html[data-num-hover="kule"] .balls:not(.spacer):not(.clicked):not(.grid-btn-cell):hover .ball-inner::before {
+        transform: none;
+    }
+    html[data-num-hover="kule"] .balls:hover .ball-inner::after { animation: none; }
+
+    /* Løft: lifts off and leaves a hard shadow */
+    html[data-num-hover="loft"] .ball-inner {
+        isolation:           isolate;
+        transition-duration: .18s;
+    }
+    html[data-num-hover="loft"] .ball-inner::before {
+        content:    attr(data-num);
+        position:   absolute;
+        inset:      0;
+        z-index:    -1;
+        color:      rgba(var(--accent-rgb), .38);
+        opacity:    0;
+        transition: transform .18s ease-out, opacity .1s;
+    }
+    html[data-num-hover="loft"] .balls:not(.spacer):not(.clicked):not(.grid-btn-cell):hover .ball-inner {
+        transform: translate(-.1em, -.12em) scale(1.12);
+        animation: none;
+    }
+    html[data-num-hover="loft"] .balls:not(.spacer):not(.clicked):not(.grid-btn-cell):hover .ball-inner::before {
+        opacity:   1;
+        transform: translate(.17em, .17em);
+    }
+
+    /* Naboer: the numbers around it grow a little too (classes from animations.js) */
+    html[data-num-hover="naboer"] .ball-inner { transition-duration: .2s; }
+    html[data-num-hover="naboer"] .balls:not(.spacer):not(.clicked):not(.grid-btn-cell):hover .ball-inner {
+        transform: scale(1.55);
+        animation: none;
+    }
+    .balls.fx-near:not(.clicked) .ball-inner { transform: scale(var(--fx-s, 1)); }
+    .balls.fx-next:not(.clicked):not(:hover) { color: var(--balls-bright, #98b0d6); }
+}
+@keyframes hoverKule {
+    from { transform: rotate(-200deg) scale(.4); }
+    to   { transform: rotate(0deg) scale(.84); }
 }
 
 .balls.clicked {
@@ -522,6 +593,40 @@ body.layout-vertical #jackpot-btn-cell {
 .circle.over-average.game-done .circle-pulse { animation: none; }
 body.no-over-average-blink .circle.over-average .circle-pulse { animation: none; }
 .circle.count-update  { animation: countUpdate .5s ease-out; }
+
+/* Counter animations (animations.js) */
+.fx-odo {
+    position:        absolute;
+    inset:           0;
+    display:         flex;
+    align-items:     center;
+    justify-content: center;
+    line-height:     1;
+}
+.fx-odo span  { position: relative; display: block; height: 1em; overflow: hidden; }
+.fx-odo i     { display: block; height: 1em; font-style: normal; }
+.fx-odo i + i { position: absolute; left: 0; right: 0; top: 0; text-align: center; }
+.fx-plus {
+    position:    absolute;
+    left:        50%;
+    top:         50%;
+    margin:      -.5em -.55em;
+    font-size:   .5em;
+    font-weight: bold;
+    line-height: 1;
+    color:       var(--accent-color);
+}
+.fx-ticks   { position: absolute; left: 50%; top: 50%; }
+.fx-ticks i {
+    position:      absolute;
+    left:          -2px;
+    top:           -5px;
+    width:         4px;
+    height:        10px;
+    border-radius: 2px;
+    background:    var(--accent-color);
+    opacity:       0;
+}
 
 /* Averages */
 .average {
@@ -1427,6 +1532,48 @@ body.no-over-average-blink .circle.over-average .circle-pulse { animation: none;
     60%  { transform: rotate(10deg) scale(1.08); opacity: 1; }
     80%  { transform: rotate(-5deg) scale(.97); }
     100% { transform: rotate(0deg) scale(1); opacity: 1; }
+}
+
+/* "Trommel", "Dropp" and "Kapsel" send the old ball away as a still copy,
+   inside a clipped layer over column 1 (see copyBall in animations.js). */
+.fx-ball-stage {
+    position:       absolute;
+    inset:          0;
+    overflow:       hidden;
+    pointer-events: none;
+}
+.fx-ball-copy {
+    position:        absolute;
+    box-sizing:      border-box;
+    display:         flex;
+    align-items:     center;
+    justify-content: center;
+    font-size:       clamp(6rem, 14vw, 18rem);   /* as #big-number */
+    line-height:     1;
+    color:           var(--primary-color);
+    border:          7px solid var(--accent-color);
+    border-radius:   50%;
+    overflow:        hidden;
+}
+.fx-ball-copy-fill {
+    position:      absolute;
+    inset:         -1px;
+    border-radius: 50%;
+    overflow:      hidden;
+}
+.fx-ball-copy-fill canvas {
+    position: absolute;
+    inset:    0;
+    width:    100%;
+    height:   100%;
+}
+.fx-ball-copy span { position: relative; }
+.fx-streak {
+    position:   absolute;
+    inset:      -10% 30%;
+    z-index:    3;
+    opacity:    .85;
+    background: linear-gradient(90deg, transparent, #fff, transparent);
 }
 
 @supports not (aspect-ratio: 1) {
@@ -3777,6 +3924,69 @@ option.user-sound {
     0%   { opacity: .9;  transform: translate(-50%,   0px) scale(1.15); }
     25%  { opacity: .75; transform: translate(-50%, -22px) scale(1.0);  }
     100% { opacity: 0;   transform: translate(-50%, -90px) scale(.65);  }
+}
+
+/* ── Selectable click effects (animations.js) ───────────── */
+#fx-layer {
+    position:       fixed;
+    inset:          0;
+    overflow:       hidden;
+    pointer-events: none;
+    z-index:        9999;
+}
+#fx-layer > * { position: absolute; }
+
+.fx-splat {
+    position:       absolute;
+    left:           50%;
+    top:            50%;
+    width:          2.3em;
+    height:         2.3em;
+    margin:         -1.15em;
+    fill:           var(--accent-color);
+    pointer-events: none;
+}
+.fx-ink  { fill: var(--accent-color); }
+.fx-ink svg { display: block; width: 100%; height: 100%; }
+.fx-dot  { background: var(--accent-color); border-radius: 50%; }
+.fx-line { background: var(--accent-color); border-radius: 3px; }
+.fx-star {
+    background: var(--accent-color);
+    clip-path:  polygon(50% 0, 62% 36%, 100% 38%, 70% 61%, 81% 98%, 50% 76%, 19% 98%, 30% 61%, 0 38%, 38% 36%);
+}
+.fx-marker { width: 100px; height: 100px; margin: -50px; }
+.fx-marker svg {
+    display:          block;
+    width:            100%;
+    height:           100%;
+    overflow:         visible;
+    fill:             none;
+    stroke:           var(--accent-color);
+    stroke-width:     7;
+    stroke-linecap:   round;
+    stroke-dasharray: 1;
+}
+.fx-fly, .fx-echo {
+    width:       4em;
+    height:      1.2em;
+    margin:      -.6em -2em;
+    font-size:   3rem;
+    font-weight: bold;
+    line-height: 1.2;
+    text-align:  center;
+    color:       var(--accent-color);
+}
+.fx-echo {
+    color:               transparent;
+    -webkit-text-stroke: 2px var(--accent-color);
+}
+#fx-confetti {
+    position:       fixed;
+    inset:          0;
+    width:          100%;
+    height:         100%;
+    pointer-events: none;
+    z-index:        99999;
 }
 
 /* ── Confetti ───────────────────────────────────────────── */

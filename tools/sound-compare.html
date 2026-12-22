@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sound Picker</title>
+<style>
+  :root {
+    --bg: #12141a; --card: #1c1f28; --line: #2c303c; --text: #e8eaf0; --muted: #9aa0b0;
+    --accent: #f5b942; --now: #5aa9e6; --picked: #3ecf8e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 140px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .lead { color: var(--muted); margin: 0 0 20px; }
+  .ev { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+        padding: 14px 16px; margin-bottom: 12px; }
+  .ev h2 { font-size: 16px; margin: 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .ev h2 small { color: var(--muted); font-weight: 400; font-size: 13px; }
+  .prompt { color: var(--muted); font-size: 13px; margin: 2px 0 10px; font-style: italic; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+  .label { width: 64px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  button { font: inherit; color: var(--text); background: #262a35; border: 1px solid var(--line);
+           border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.now { border-color: color-mix(in srgb, var(--now) 50%, transparent); }
+  button.new { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+  button.playing { background: #333949; }
+  button.pick { font-size: 12px; padding: 6px 8px; color: var(--muted); }
+  button.pick.on { color: #0d1a14; background: var(--picked); border-color: var(--picked); }
+  .pair { display: inline-flex; gap: 2px; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: #0d0f14; border-top: 1px solid var(--line);
+         padding: 12px 16px; }
+  .bar div { max-width: 860px; margin: 0 auto; display: flex; gap: 10px; align-items: center; }
+  .bar code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sound picker</h1>
+  <p class="lead">Each section is one sound on the site. <b style="color:var(--now)">Now</b> plays what the site uses today;
+    <b style="color:var(--accent)">New</b> plays the three ElevenLabs versions. Click ✓ next to the ones you like,
+    then copy the line at the bottom and send it to Claude.</p>
+  <div id="list"></div>
+</main>
+<div class="bar"><div><code id="summary">Nothing picked yet</code><button id="copy">Copy</button></div></div>
+
+<script>
+const S = '../Sounds/';
+const EVENTS = [
+  ['hover', 'Hover over buttons', ['re4-hover.wav', 're4-hover-loud.wav', 'click_and_hover.wav']],
+  ['select', 'Marking a number / pressing a button', ['re4-select.wav', 're4-select-number.wav', 'click__and_for_clicking_on_a_number_with_jackpot_active.wav']],
+  ['call', 'Calling a number', ['re4-select-number.wav', 'click.wav', 'click_2.wav']],
+  ['first-rekke', 'First number of a new rekke', ['fxprosound-metal-plate-gong-4-248610.wav']],
+  ['switch', 'Switching tabs / games', ['re4-switch.wav', 're4-switch-2.wav']],
+  ['confirm', 'Save / confirm', ['save_and_confirm_2.wav', 're4-select.wav']],
+  ['cancel', 'Cancel / back', ['re4-cancel.wav', 'close.wav']],
+  ['close', 'Deselect / undo', ['close.wav']],
+  ['reset', 'Reset the board', ['re4-cancel-big.wav', 're4-cancel.wav']],
+  ['reset-hard', 'Full reset', ['re4-cancel-big.wav']],
+  ['one-away', 'Someone needs one more number', []],
+  ['overtime', 'Entering overtime', ['when_you_enter_overtime__should_play_after_the_number_click_sound_is_done.wav', '62274159.wav']],
+];
+const PROMPTS = {
+  'hover': 'very short subtle soft UI hover tick, light airy blip',
+  'select': 'short crisp satisfying button press click',
+  'call': 'bright clean bingo number call ding, short bell chime',
+  'first-rekke': 'single deep metal gong hit, warm long ringing tail',
+  'switch': 'quick soft whoosh swipe between menu tabs',
+  'confirm': 'positive confirm, two rising soft chime notes',
+  'cancel': 'short soft cancel, gentle descending blip',
+  'close': 'small soft pop closing a panel',
+  'reset': 'quick descending sweep ending in a soft thud',
+  'reset-hard': 'deep descending whoosh into a low boom',
+  'one-away': 'happy short fanfare, rising bell arpeggio, ringing ding',
+  'overtime': 'rising suspense swell, ticking clock, dramatic hit',
+};
+
+let picks = {};
+try { picks = JSON.parse(localStorage.getItem('sfxPicks') || '{}'); } catch {}
+
+let current = null, currentBtn = null;
+function play(src, btn) {
+  if (current) { current.pause(); currentBtn?.classList.remove('playing'); }
+  current = new Audio(src); currentBtn = btn;
+  btn.classList.add('playing');
+  current.onended = () => btn.classList.remove('playing');
+  current.play().catch(() => btn.classList.remove('playing'));
+}
+
+const list = document.getElementById('list');
+for (const [id, desc, nowFiles] of EVENTS) {
+  const ev = document.createElement('section');
+  ev.className = 'ev';
+  ev.innerHTML = `<h2>${id} <small>${desc}</small></h2><p class="prompt">“${PROMPTS[id]}”</p>`;
+
+  const nowRow = document.createElement('div'); nowRow.className = 'row';
+  nowRow.innerHTML = '<span class="label">Now</span>';
+  if (!nowFiles.length) nowRow.insertAdjacentHTML('beforeend', '<span class="prompt" style="margin:0">built-in synth fanfare (no file)</span>');
+  nowFiles.forEach(f => {
+    const b = document.createElement('button'); b.className = 'now';
+    b.textContent = '▶ ' + f.replace(/\.wav$/, '').replace(/^click__and_for.*/, 'click (jackpot)')
+      .replace(/^when_you_enter_overtime.*/, 'overtime').replace(/^fxprosound.*/, 'gong');
+    b.onclick = () => play(S + f, b);
+    nowRow.append(b);
+  });
+
+  const newRow = document.createElement('div'); newRow.className = 'row';
+  newRow.innerHTML = '<span class="label">New</span>';
+  for (let i = 1; i <= 3; i++) {
+    const pair = document.createElement('span'); pair.className = 'pair';
+    const b = document.createElement('button'); b.className = 'new'; b.textContent = '▶ ' + i;
+    b.onclick = () => play(`${S}elevenlabs/${id}_${i}.mp3`, b);
+    const p = document.createElement('button'); p.className = 'pick'; p.textContent = '✓';
+    p.title = 'Pick this one'; p.dataset.ev = id; p.dataset.n = i;
+    p.onclick = () => { picks[id] = picks[id] === i ? undefined : i; render(); };
+    pair.append(b, p); newRow.append(pair);
+  }
+  ev.append(nowRow, newRow);
+  list.append(ev);
+}
+
+function render() {
+  document.querySelectorAll('.pick').forEach(p =>
+    p.classList.toggle('on', picks[p.dataset.ev] === Number(p.dataset.n)));
+  const chosen = EVENTS.map(([id]) => id).filter(id => picks[id]).map(id => `${id} ${picks[id]}`);
+  document.getElementById('summary').textContent = chosen.length ? 'Picks: ' + chosen.join(', ') : 'Nothing picked yet';
+  try { localStorage.setItem('sfxPicks', JSON.stringify(picks)); } catch {}
+}
+document.getElementById('copy').onclick = async (e) => {
+  try { await navigator.clipboard.writeText(document.getElementById('summary').textContent); e.target.textContent = 'Copied'; }
+  catch { e.target.textContent = 'Select & copy'; }
+  setTimeout(() => e.target.textContent = 'Copy', 1500);
+};
+render();
+</script>
+</body>
+</html>
