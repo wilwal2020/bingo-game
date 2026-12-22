@@ -69,7 +69,6 @@ textarea,
 select,
 .flex-container,
 .flex-item,
-.balls,
 .theme-button,
 .rekke-btn,
 .rekke-confirm-btn,
@@ -311,9 +310,10 @@ body.layout-vertical #jackpot-btn-cell {
     text-align:      center;
     cursor:          pointer;
     position:        relative;
-    /* Only what actually changes on a ball. `all` also watched every other
-       property on all 90 balls and animated anything that happened to move. */
-    transition:      color .3s ease, text-shadow .3s ease, opacity .3s ease;
+    /* Colour and glow change at once: fading them repainted the board on every
+       frame, just while the short animations of a call were playing. With a
+       mouse the colour still fades on hover (below). */
+    transition:      opacity .3s ease;
     display:         flex;
     align-items:     center;
     justify-content: center;
@@ -351,6 +351,9 @@ body { touch-action: manipulation; }
     transform: scale(1.3);
 }
 
+@media (hover: hover) {
+    .balls:not(.clicked) { transition: color .3s ease, opacity .3s ease; }
+}
 @media (hover: none) {
     .balls:not(.spacer):not(.clicked):not(.grid-btn-cell):hover {
         color: var(--balls-color);
@@ -439,6 +442,9 @@ body { touch-action: manipulation; }
 .balls.last-clicked {
     color:       var(--accent-color);
     text-shadow: 0 0 10px rgba(var(--accent-rgb),.45);
+    /* On top of its neighbours. Any number lying over an animated one has to
+       be given a layer of its own, and the page repainted, twice per call. */
+    z-index:     1;
 }
 .balls.last-clicked .ball-inner { transform: scale(1.05); }
 
@@ -603,7 +609,11 @@ body { touch-action: manipulation; }
 body.no-over-average-blink .circle.over-average .circle-pulse { animation: none; }
 .circle.count-update  { animation: countUpdate .5s ease-out; }
 
+/* Held at the first frame until that is on screen (hold() in animations.js) */
+.fx-wait, .fx-wait > .modal { animation-play-state: paused !important; }
+
 /* Counter animations (animations.js) */
+.circle-count { will-change: transform; }
 .fx-odo {
     position:        absolute;
     inset:           0;
@@ -624,6 +634,8 @@ body.no-over-average-blink .circle.over-average .circle-pulse { animation: none;
     font-weight: bold;
     line-height: 1;
     color:       var(--accent-color);
+    opacity:     0;
+    will-change: transform, opacity;
 }
 .fx-ticks   { position: absolute; left: 50%; top: 50%; }
 .fx-ticks i {
@@ -635,6 +647,7 @@ body.no-over-average-blink .circle.over-average .circle-pulse { animation: none;
     border-radius: 2px;
     background:    var(--accent-color);
     opacity:       0;
+    will-change:   transform, opacity;
 }
 
 /* Averages */
@@ -1431,9 +1444,18 @@ body.no-over-average-blink .circle.over-average .circle-pulse { animation: none;
     box-shadow:       4px 4px 0 rgba(0,0,0,.5);
 }
 
+/* Cuts the ball off at the column's sides while it rolls in. Without this the
+   whole page was repainted on every frame of the roll. */
+.ball-slot {
+    display:         flex;
+    justify-content: center;
+    width:           100%;
+    padding-top:     20px;
+    flex-shrink:     0;
+    overflow-x:      clip;
+}
 #big-number {
     position:         relative;
-    margin-top:       20px;
     display:          flex;
     align-items:      center;
     justify-content:  center;
@@ -1448,6 +1470,7 @@ body.no-over-average-blink .circle.over-average .circle-pulse { animation: none;
     transition:       border-color 1s ease, background-color 1s ease;
     flex-shrink:      0;
     overflow:         hidden;
+    will-change:      transform;    /* always on its own layer, ready to move */
 }
 
 /* Wave canvas — covers full ball, draws rising liquid + wave */
@@ -1563,6 +1586,8 @@ body.no-over-average-blink .circle.over-average .circle-pulse { animation: none;
     border:          7px solid var(--accent-color);
     border-radius:   50%;
     overflow:        hidden;
+    opacity:         0;             /* shown by its animation */
+    will-change:     transform, opacity;
 }
 .fx-ball-copy-fill {
     position:      absolute;
@@ -1599,7 +1624,7 @@ body.no-over-average-blink .circle.over-average .circle-pulse { animation: none;
     font-size:             clamp(2rem, 4vw, 4rem);
 }
 
-#recent-numbers div              { transition: all .3s ease; }
+#recent-numbers div              { transition: opacity .3s ease; }
 #recent-numbers div.new-number   { animation: recentNumberSlide .6s ease-out; }
 #recent-numbers div.prev-rekke   { opacity: 0.35; }
 
@@ -3943,7 +3968,15 @@ option.user-sound {
     pointer-events: none;
     z-index:        9999;
 }
-#fx-layer > * { position: absolute; }
+/* The pieces stay here between calls (see "Pieces"), invisible and each on a
+   layer of its own. Their transform puts them where they are needed. */
+#fx-layer > * {
+    position:    absolute;
+    left:        0;
+    top:         0;
+    opacity:     0;
+    will-change: transform, opacity;
+}
 
 .fx-splat {
     position:       absolute;
@@ -3955,11 +3988,22 @@ option.user-sound {
     fill:           var(--accent-color);
     pointer-events: none;
 }
-.fx-ink  { fill: var(--accent-color); }
-.fx-ink svg { display: block; width: 100%; height: 100%; }
-.fx-dot  { background: var(--accent-color); border-radius: 50%; }
-.fx-line { background: var(--accent-color); border-radius: 3px; }
+.fx-splat svg, .fx-ink svg { display: block; width: 100%; height: 100%; }
+.fx-dark {
+    position:    absolute;
+    inset:       0;
+    opacity:     0;
+    color:       var(--primary-color);
+    text-shadow: none;
+}
+.fx-ink   { width: 30px; height: 30px; margin: -15px; fill: var(--accent-color); }
+.fx-dot   { width: 7px; height: 7px; margin: -3.5px; background: var(--accent-color); border-radius: 50%; }
+.fx-ray   { width: 4px; height: 20px; margin: -10px -2px; background: var(--accent-color); border-radius: 3px; }
+.fx-spark { width: 3px; height: 22px; margin: -11px -1.5px; background: var(--accent-color); border-radius: 3px; }
 .fx-star {
+    width:      22px;
+    height:     22px;
+    margin:     -11px;
     background: var(--accent-color);
     clip-path:  polygon(50% 0, 62% 36%, 100% 38%, 70% 61%, 81% 98%, 50% 76%, 19% 98%, 30% 61%, 0 38%, 38% 36%);
 }
@@ -3976,9 +4020,9 @@ option.user-sound {
     stroke-dasharray: 1;
 }
 .fx-fly, .fx-echo {
-    width:       4em;
+    width:       1.6em;
     height:      1.2em;
-    margin:      -.6em -2em;
+    margin:      -.6em -.8em;
     font-size:   3rem;
     font-weight: bold;
     line-height: 1.2;
@@ -3986,8 +4030,9 @@ option.user-sound {
     color:       var(--accent-color);
 }
 .fx-echo {
+    font-size:           6rem;      /* shown at half size and up */
     color:               transparent;
-    -webkit-text-stroke: 2px var(--accent-color);
+    -webkit-text-stroke: 4px var(--accent-color);
 }
 #fx-confetti {
     position:       fixed;

@@ -2610,7 +2610,10 @@ class BingoApp {
             }
             this._lastClickedBall = ball;
             ball.classList.add('clicked', 'last-clicked');
-            if (!BingoFx.click(BingoFx.clickStyle, ball)) ball.classList.add('recently-selected');
+            if (!BingoFx.click(BingoFx.clickStyle, ball)) {
+                ball.classList.add('recently-selected');
+                BingoFx.hold(ball);
+            }
             this.slot.bigNumber = number;
             // With Flytur the tapped number flies over to the ball, which waits
             // for it to land before it changes.
@@ -2702,6 +2705,7 @@ class BingoApp {
         if (BingoFx.newBall(this.settings.ballAnimStyle, big, swap)) return;
         void big.offsetWidth;
         big.classList.add('number-update');
+        BingoFx.hold(big);
         this._ballAnimTimer = setTimeout(() => big.classList.remove('number-update'), 800);
     }
 
@@ -2738,9 +2742,8 @@ class BingoApp {
         this.el.bigNumber.style.transition = 'none';
         this.el.bigNumber.style.backgroundColor = bigNumberBg;
 
-        fill.innerHTML = '';
-        const canvas = document.createElement('canvas');
-        fill.appendChild(canvas);
+        // The same canvas every time: a new one costs the iPad a new layer
+        const canvas = fill.querySelector('canvas') || fill.appendChild(document.createElement('canvas'));
 
         // Kept up to date by an observer, so a call needn't stop to measure
         if (!this._fillSize) {
@@ -2749,7 +2752,9 @@ class BingoApp {
                 this._fillSize = [fill.offsetWidth, fill.offsetHeight];
             }).observe(fill);
         }
-        [canvas.width, canvas.height] = this._fillSize;
+        const [fw, fh] = this._fillSize;
+        if (canvas.width  !== fw) canvas.width  = fw;
+        if (canvas.height !== fh) canvas.height = fh;
 
         const ctx = canvas.getContext('2d');
         const startTime = performance.now();
@@ -2854,21 +2859,31 @@ class BingoApp {
     updateRecentNumbers() {
         const all    = [...this.slot.selectedNumbers].reverse();
         const recent = all.slice(0, 9);
-        this.el.recentNumbers.innerHTML = '';
+        const list   = this.el.recentNumbers;
 
-        const cutoff = all.length - (this.slot.countAtLastRekkeChange || 0);
-        recent.forEach((num, i) => {
+        // A call only adds one in front; the rest just move along
+        const shown = [...list.children].map(d => d.textContent);
+        const added = recent.length > 0 && shown.length === Math.min(all.length - 1, 9)
+            && recent.slice(1).every((n, i) => n === shown[i]);
+        if (!added) list.innerHTML = '';
+        (added ? recent.slice(0, 1) : recent).forEach(num => {
             const div = document.createElement('div');
             div.textContent = num;
-            if (i === 0) div.classList.add('new-number');
-            if (this.slot.countAtLastRekkeChange > 0 && i >= cutoff) div.classList.add('prev-rekke');
-            this.el.recentNumbers.appendChild(div);
+            if (added) list.prepend(div); else list.appendChild(div);
         });
+        while (list.children.length > 9) list.lastChild.remove();
 
-        setTimeout(() => {
-            this.el.recentNumbers.querySelectorAll('.new-number')
-                .forEach(el => el.classList.remove('new-number'));
-        }, 600);
+        const cutoff = all.length - (this.slot.countAtLastRekkeChange || 0);
+        [...list.children].forEach((div, i) => {
+            div.classList.toggle('new-number', i === 0);
+            div.classList.toggle('prev-rekke', this.slot.countAtLastRekkeChange > 0 && i >= cutoff);
+        });
+        if (list.firstChild) BingoFx.hold(list.firstChild);
+
+        clearTimeout(this._newNumberTimer);
+        this._newNumberTimer = setTimeout(() => {
+            list.querySelectorAll('.new-number').forEach(el => el.classList.remove('new-number'));
+        }, 700);
 
         // Show/hide expand button
         this.el.recentExpandBtn.style.display = all.length > 9 ? 'block' : 'none';
@@ -2925,6 +2940,7 @@ class BingoApp {
         this.el.circle.classList.toggle('game-done', gameDone);
         if (!animated) {
             this.el.circle.classList.add('count-update');
+            BingoFx.hold(this.el.circle);
             setTimeout(() => this.el.circle.classList.remove('count-update'), 500);
         }
 
@@ -5045,6 +5061,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         el.funfactPop.style.animation = 'none';
         void el.funfactPop.offsetWidth;
         el.funfactPop.style.animation = '';
+        BingoFx.hold(el.funfactPop);
 
         // Countdown bar + auto-hide. 0 seconds = stay until clicked away.
         const secs = this.settings.funFactSeconds ?? 8;
@@ -10167,6 +10184,8 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
         BingoFx.setHover(S.numHover);
         BingoFx.clickStyle = S.numClick;
         BingoFx.flies      = S.ghostNumber && S.ghostNumberStyle === 'flytur';
+        BingoFx.prepare(S.ballRipple && S.ballRippleStyle, S.ballBurst && S.ballBurstStyle,
+                        S.ghostNumber && S.ghostNumberStyle, S.ballBurstCount);
 
         cachedRGB = hexToRgb(getAccent());
 
@@ -10243,6 +10262,8 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
         rafHandle = requestAnimationFrame(mainLoop);
         // Skip frames to hold ~30 fps (small slack for rAF timing jitter).
         if (lastDraw && now - lastDraw < FRAME_MS - 2) return;
+        // The dots barely move; let the animations of a call have the time.
+        if (BingoFx.busy(now)) return;
         // Move by elapsed time rather than by frame, so the drift speed is the
         // same at any frame rate. Capped so a stall (or coming back to the
         // tab) doesn't send the dots jumping.
@@ -10395,7 +10416,8 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
         let wasHidden = true;
         new MutationObserver(() => {
             const visible = winnerModal.style.display === 'flex';
-            if (visible && wasHidden && S.confetti) spawnConfetti();
+            // Not in the middle of the dialog opening
+            if (visible && wasHidden && S.confetti) setTimeout(spawnConfetti, 280);
             wasHidden = !visible;
         }).observe(winnerModal, { attributes: true, attributeFilter: ['style'] });
     }

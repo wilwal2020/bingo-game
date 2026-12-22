@@ -6,6 +6,11 @@
 
    Everything that moves does so with transform and opacity, so the iPad's GPU
    can run it alone. The fills and the confetti draw on a canvas.
+
+   A call sets off a lot at once, and most of these last under a second, so two
+   things keep their first frames from being lost:
+   - what they are made of is built beforehand and kept (see "Pieces"), and
+   - they start only when their first frame is on screen (see "Starting").
    ═══════════════════════════════════════════════ */
 window.BingoFx = (function () {
     'use strict';
@@ -34,12 +39,38 @@ window.BingoFx = (function () {
     // not as computed styles, which would make the browser restyle first.
     const themeColor = name => document.body.style.getPropertyValue(name).trim();
 
+    // ── Starting ─────────────────────────────────────
+    // An animation's clock normally starts before the browser has drawn its
+    // first frame. On the iPad that frame takes a while after a call, and the
+    // clock had run through the beginning by the time anything was visible. So
+    // they are held at their first frame until it is drawn, then all let go.
+    let held = [], busyUntil = 0;
+    function whenDrawn(fn) {
+        busyUntil = performance.now() + 900;
+        if (held.push(fn) > 1) return;
+        requestAnimationFrame(() => requestAnimationFrame(() => {   // the 2nd comes after the 1st is drawn
+            const now = held;
+            held = [];
+            now.forEach(f => f());
+        }));
+    }
+    function start(a) {
+        a.pause();
+        whenDrawn(() => { if (a.playState === 'paused') a.play(); });
+        return a;
+    }
+    // The same for the CSS animations of an element that was just shown.
+    function hold(el) {
+        el.classList.add('fx-wait');
+        whenDrawn(() => el.classList.remove('fx-wait'));
+    }
+
     // ── Bookkeeping ──────────────────────────────────
     // Animations and helper elements are remembered on the element they belong
     // to (the "host"), so clear(host) can end them early: on undo, on a theme
     // switch, or when the next number comes before the last one has finished.
     function play(host, el, frames, duration, opt = {}) {
-        const a = el.animate(frames, { duration, fill: 'backwards', ...opt });
+        const a = start(el.animate(frames, { duration, fill: 'backwards', ...opt }));
         if (host) {
             const list = host._fxAnims || (host._fxAnims = new Set());
             list.add(a);
@@ -65,7 +96,59 @@ window.BingoFx = (function () {
         host.style.transformOrigin = '';
     }
 
+    // ── Pieces ───────────────────────────────────────
+    // The rays, stars, echoes and so on of the click effects. They stay in the
+    // page, invisible, each on its own layer (will-change in style.css), so a
+    // call only has to move them. A piece is moved to (x, y) by its transform,
+    // which costs no layout.
+    let layer = null;
+    const pieces = {};      // kind → elements
+    let need = {};          // kind → how many one call uses
+    function addPiece(kind) {
+        if (!layer) { layer = make(''); layer.id = 'fx-layer'; document.body.appendChild(layer); }
+        const all = pieces[kind] || (pieces[kind] = []);
+        const e = make('fx-' + kind, kind === 'ink' ? splat(all.length * 1.7 + 1) : kind === 'marker' ? MARKER : '');
+        layer.appendChild(e);
+        all.push(e);
+        return e;
+    }
+    function fly(kind, x, y, frames, duration, opt = {}, size = 1, text) {
+        const e = (pieces[kind] || []).find(e => !e._busy) || addPiece(kind);
+        e._busy = true;
+        if (text !== undefined && e.textContent !== text) e.textContent = text;
+        const to = `translate(${x}px,${y}px) `, scale = size === 1 ? '' : ` scale(${size})`;
+        const a = play(null, e, frames.map(f => ({
+            opacity: 1, ...f, transform: to + (f.transform || '') + scale,
+        })), duration, opt);
+        a.addEventListener('finish', () => {
+            e._busy = false;
+            // Quick calls overlap and make more; two sets are enough to keep.
+            const all = pieces[kind];
+            if (all.length > 2 * (need[kind] || 0)) { e.remove(); all.splice(all.indexOf(e), 1); }
+        });
+        return e;
+    }
+    // Builds what the chosen styles will need. Called when they are chosen.
+    function prepare(ring, burst, ghost, amount) {
+        need = {
+            ...{ tusjring: { marker: 1 }, solstraler: { ray: 12 } }[ring],
+            ...{ stjerner: { star: share(9, amount) }, blekksprut: { ink: share(9, amount) },
+                 gnister: { spark: share(18, amount) }, innsug: { dot: share(14, amount) } }[burst],
+            ...{ ekko: { echo: 4 }, flytur: { fly: 1 } }[ghost],
+        };
+        Object.keys(pieces).forEach(kind => {
+            const keep = pieces[kind].filter((e, i) => e._busy || i < (need[kind] || 0));
+            pieces[kind].forEach(e => { if (!keep.includes(e)) e.remove(); });
+            pieces[kind] = keep;
+        });
+        Object.entries(need).forEach(([kind, n]) => {
+            while ((pieces[kind] || []).length < n) addPiece(kind);
+        });
+    }
+
     // ── Shared drawings ──────────────────────────────
+    const MARKER = '<svg viewBox="0 0 100 100" aria-hidden="true"><path pathLength="1" '
+        + 'd="M70 17C44 5 12 20 9 50C6 80 36 96 62 89C90 81 99 50 84 28C74 13 52 7 32 17"/></svg>';
     // Ink splat: a soft blob with a few loose droplets. Same seed, same shape.
     function splat(seed) {
         const n = 11;
@@ -132,20 +215,24 @@ window.BingoFx = (function () {
     }
 
     // ── 2. Clicking a number ─────────────────────────
+    const splats = {};      // one per number, drawn the first time it is needed
     const CLICK = {
         // Slams down like a stamp and splashes ink.
         stempel(ball, inner) {
-            const ink = make('', splat(Number(ball.dataset.num) || 1)).firstChild;
-            ink.setAttribute('class', 'fx-splat');
+            const num = Number(ball.dataset.num) || 1;
+            const ink = splats[num] || (splats[num] = make('fx-splat', splat(num)));
             ball.prepend(ink);          // before the digit, so the digit stays on top
             once(ball, ink, [
                 { transform: 'scale(.2)',  opacity: .95 },
                 { transform: 'scale(1.05)', opacity: .8, offset: .3, easing: 'ease-in' },
                 { transform: 'scale(1.15)', opacity: 0 },
             ], 620, { delay: 190 });
-            const dark = themeColor('--primary-color');
-            play(ball, inner, [{ color: dark }, { color: dark, offset: .55 }, { color: themeColor('--accent-color') }],
-                560, { delay: 190, fill: 'none' });
+            // The digit is dark while the ink is behind it: a dark copy on top
+            // that fades. Fading the digit's colour would repaint it all along.
+            const dark = make('fx-dark');
+            dark.textContent = ball.dataset.num;
+            inner.appendChild(dark);
+            once(ball, dark, [{ opacity: 1 }, { opacity: 1, offset: .55 }, { opacity: 0 }], 560, { delay: 190, fill: 'none' });
             play(ball, inner, [
                 { transform: 'scale(2.8) rotate(-16deg)', opacity: 0, easing: EASE.in },
                 { transform: 'scale(.8)',   opacity: 1, offset: .42, easing: 'ease-out' },
@@ -178,13 +265,14 @@ window.BingoFx = (function () {
     }
 
     // ── 3. New number in the big ball ────────────────
-    // `old` is a still copy of the ball as it looked with the previous number.
+    // `old` is a still copy of the ball as it looked with the previous number
+    // (Kapsel gets two, one for each half).
     const BALL = {
         // The old ball rolls out to the right, the new one rolls in from the left.
         trommel(big, old) {
-            once(big, old, [
-                { transform: 'none', easing: EASE.in },
-                { transform: 'translateX(125%) rotate(143deg)' },
+            play(big, old, [
+                { transform: 'none', opacity: 1, easing: EASE.in },
+                { transform: 'translateX(125%) rotate(143deg)', opacity: 1 },
             ], 420);
             play(big, big, [
                 { transform: 'translateX(-130%) rotate(-149deg)', easing: 'cubic-bezier(.2,.65,.35,1)' },
@@ -195,7 +283,7 @@ window.BingoFx = (function () {
         },
         // Falls from above and bounces.
         dropp(big, old) {
-            once(big, old, [
+            play(big, old, [
                 { transform: 'none', opacity: 1, easing: EASE.in },
                 { transform: 'translateY(90%)', opacity: 1, offset: .75 },
                 { transform: 'translateY(135%)', opacity: 0 },
@@ -212,16 +300,14 @@ window.BingoFx = (function () {
             ], 1000, { delay: 140 }).addEventListener('finish', () => { big.style.transformOrigin = ''; });
         },
         // The old ball cracks open around the new one.
-        kapsel(big, old) {
-            const lower = copyCanvasInto(old, old.cloneNode(true));
-            old.after(lower);
+        kapsel(big, old, lower) {
             [[old, 'inset(0 0 50% 0)', -1], [lower, 'inset(50% 0 0 0)', 1]].forEach(([half, clip, s]) => {
                 half.style.clipPath = clip;
-                once(big, half, [
-                    { transform: 'none' },
-                    { transform: 'rotate(-5deg)', offset: .1 },
-                    { transform: 'rotate(5deg)',  offset: .22 },
-                    { transform: 'none', offset: .3, easing: EASE.out },
+                play(big, half, [
+                    { transform: 'none', opacity: 1 },
+                    { transform: 'rotate(-5deg)', opacity: 1, offset: .1 },
+                    { transform: 'rotate(5deg)',  opacity: 1, offset: .22 },
+                    { transform: 'none', opacity: 1, offset: .3, easing: EASE.out },
                     { transform: `translateY(${s * 62}%) rotate(${s * 16}deg)`, opacity: 1, offset: .75 },
                     { transform: `translateY(${s * 78}%) rotate(${s * 20}deg)`, opacity: 0 },
                 ], 900);
@@ -247,32 +333,42 @@ window.BingoFx = (function () {
             ], 520);
         },
     };
-    const NEEDS_COPY = { trommel: true, dropp: true, kapsel: true };
-
-    function copyCanvasInto(from, to) {
-        const a = from.querySelector('canvas'), b = to.querySelector('canvas');
-        if (a && b && a.width && a.height) b.getContext('2d').drawImage(a, 0, 0);
-        return to;
-    }
+    const NEEDS_COPY = { trommel: 1, dropp: 1, kapsel: 2 };
 
     // The old ball leaves inside a clipped layer over column 1, so it never
-    // rolls across the counter next to it.
-    function copyBall(big) {
-        const column = big.offsetParent;
-        let stage = column.querySelector(':scope > .fx-ball-stage');
-        if (!stage) { stage = make('fx-ball-stage'); column.appendChild(stage); }
-        const copy = make('fx-ball-copy', '<div class="fx-ball-copy-fill"></div><span></span>',
-            `left:${big.offsetLeft}px;top:${big.offsetTop}px;width:${big.offsetWidth}px;height:${big.offsetHeight}px;`
-            + `background-color:${getComputedStyle(big).backgroundColor}`);
-        copy.lastChild.textContent = big.querySelector('#big-number-text').textContent;
-        const src = big.querySelector('canvas');
-        if (src && src.width && src.height) {
-            const cv = document.createElement('canvas');
-            cv.width = src.width; cv.height = src.height;
-            copy.firstChild.appendChild(cv);
-            copyCanvasInto(big, copy);
+    // rolls across the counter next to it. Its copies stay there, invisible
+    // when not in use; Kapsel needs two.
+    const copies = [];
+    let place = '';
+    const measure = big => {
+        place = `left:${big.offsetLeft}px;top:${big.offsetTop}px;width:${big.offsetWidth}px;height:${big.offsetHeight}px;`;
+    };
+    function copyBall(big, i = 0) {
+        let copy = copies[i];
+        if (!copy) {
+            const column = big.offsetParent;
+            let stage = column.querySelector(':scope > .fx-ball-stage');
+            if (!stage) { stage = make('fx-ball-stage'); column.appendChild(stage); }
+            copy = copies[i] = make('fx-ball-copy', '<div class="fx-ball-copy-fill"><canvas></canvas></div><span></span>');
+            stage.appendChild(copy);
         }
-        stage.appendChild(copy);
+        if (!place) measure(big);
+        // Measured again once this is drawn, when it costs nothing, in case
+        // the ball has moved: ready for the next call.
+        if (!i) whenDrawn(() => measure(big));
+        copy.style.cssText = place + `background-color:${big.style.backgroundColor || '#fff'}`;
+        const digits = copy.lastChild, num = big.querySelector('#big-number-text').textContent;
+        if (digits.textContent !== num) digits.textContent = num;
+        const from = big.querySelector('canvas'), to = copy.querySelector('canvas');
+        const filled = !!(from && from.width && from.height);
+        to.style.display = filled ? '' : 'none';
+        if (filled) {
+            if (to.width !== from.width)   to.width  = from.width;
+            if (to.height !== from.height) to.height = from.height;
+            const c = to.getContext('2d');
+            c.clearRect(0, 0, to.width, to.height);
+            c.drawImage(from, 0, 0);
+        }
         return copy;
     }
 
@@ -280,10 +376,10 @@ window.BingoFx = (function () {
     // been copied. False when the style is one of the CSS ones.
     function newBall(style, big, swap) {
         clear(big);
-        const old = NEEDS_COPY[style] ? copyBall(big) : null;
+        const old = Array.from({ length: NEEDS_COPY[style] || 0 }, (_, i) => copyBall(big, i));
         if (swap) swap();
         if (!BALL[style]) return false;
-        BALL[style](big, old);
+        BALL[style](big, ...old);
         return true;
     }
 
@@ -373,6 +469,8 @@ window.BingoFx = (function () {
     };
 
     // ── 5. The counter ("Tall som har gått") ─────────
+    const kept = (host, cls, html) =>
+        host.querySelector(':scope > .' + cls) || host.appendChild(make(cls, html));
     const COUNT = {
         // Only the digits that change roll up.
         teller(circle, text, prev, next) {
@@ -392,10 +490,8 @@ window.BingoFx = (function () {
         // A +1 flies in and knocks the number up.
         pluss(circle, text, prev, next) {
             text.textContent = prev;
-            circle._fxCount = setTimeout(() => { text.textContent = next; }, 400);
-            const plus = make('fx-plus', '+1');
-            circle.appendChild(plus);
-            once(circle, plus, [
+            circle._fxCount = setTimeout(() => { text.textContent = next; }, 430);
+            play(circle, kept(circle, 'fx-plus', '+1'), [
                 { transform: 'translate(150%,120%) scale(.4)',  opacity: 0, easing: EASE.out },
                 { transform: 'translate(125%,70%) scale(1.15)', opacity: 1, offset: .5, easing: EASE.in },
                 { transform: 'translate(0,0) scale(.5)', opacity: .3 },
@@ -409,17 +505,15 @@ window.BingoFx = (function () {
         },
         // Marks shoot out clockwise around the ring.
         straler(circle, text) {
-            const r = circle.offsetWidth / 2 + 14, box = make('fx-ticks', '<i></i>'.repeat(24));
-            circle.appendChild(box);
+            const r = 89, box = kept(circle, 'fx-ticks', '<i></i>'.repeat(24));     // the circle is 150px wide
             [...box.children].forEach((e, i) => {
                 const a = `rotate(${i * 15}deg) `;
                 play(circle, e, [
                     { transform: a + `translateY(${-r + 8}px) scaleY(.2)`, opacity: 0 },
                     { transform: a + `translateY(${-r - 5}px)`, opacity: 1, offset: .4 },
                     { transform: a + `translateY(${-r - 12}px) scaleY(.2)`, opacity: 0 },
-                ], 420, { delay: i * 17, fill: 'both', easing: 'ease-out' });
+                ], 420, { delay: i * 17, easing: 'ease-out' });
             });
-            once(circle, box, [{ opacity: 1 }, { opacity: 1 }], 860);
             play(circle, text, [{ transform: 'none' }, { transform: 'scale(1.1)' }, { transform: 'none' }], 460, { easing: EASE.io });
         },
     };
@@ -438,71 +532,61 @@ window.BingoFx = (function () {
     }
 
     // ── 6. Click effects: (x, y) is the number's centre on screen ──
-    let layer = null;
-    function put(x, y, cls, html = '', css = '') {
-        if (!layer) { layer = make(''); layer.id = 'fx-layer'; document.body.appendChild(layer); }
-        const e = make(cls, html, `left:${x}px;top:${y}px;${css}`);
-        layer.appendChild(e);
-        return e;
-    }
-    const box = (w, h = w) => `width:${w}px;height:${h}px;margin:${-h / 2}px ${-w / 2}px;`;
-
     const RING = {
         tusjring(x, y) {
-            const e = put(x, y, 'fx-marker', '<svg viewBox="0 0 100 100" aria-hidden="true"><path pathLength="1" '
-                + 'd="M70 17C44 5 12 20 9 50C6 80 36 96 62 89C90 81 99 50 84 28C74 13 52 7 32 17"/></svg>');
-            play(null, e.querySelector('path'), [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], 380,
-                { fill: 'both', easing: 'cubic-bezier(.4,.1,.3,1)' });
-            once(null, e, [
+            const e = fly('marker', x, y, [
                 { opacity: 1, transform: 'scale(1)' },
                 { opacity: 1, transform: 'scale(1)', offset: .72 },
                 { opacity: 0, transform: 'scale(1.12)' },
             ], 1000);
+            play(null, e.querySelector('path'), [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], 380,
+                { easing: 'cubic-bezier(.4,.1,.3,1)' });
         },
         solstraler(x, y) {
             for (let i = 0; i < 12; i++) {
                 const a = `rotate(${i * 30}deg) `;
-                once(null, put(x, y, 'fx-line', '', box(4, i % 2 ? 12 : 20)), [
-                    { transform: a + 'translateY(-22px) scaleY(.2)', opacity: 1 },
-                    { transform: a + 'translateY(-44px)', opacity: 1, offset: .45 },
-                    { transform: a + 'translateY(-62px) scaleY(.1)', opacity: 0 },
+                const long = i % 2 ? .6 : 1;
+                fly('ray', x, y, [
+                    { transform: a + `translateY(-22px) scaleY(${.2 * long})` },
+                    { transform: a + `translateY(-44px) scaleY(${long})`, offset: .45 },
+                    { transform: a + `translateY(-62px) scaleY(${.1 * long})`, opacity: 0 },
                 ], 520, { easing: EASE.out });
             }
         },
     };
 
     // `amount` is the "Antall" slider; 14 is its normal position.
-    const pieces = (normal, amount) => Math.max(3, Math.round(normal * amount / 14));
+    const share = (normal, amount) => Math.max(3, Math.round(normal * amount / 14));
     const BURST = {
         stjerner(x, y, amount) {
-            const n = pieces(9, amount);
+            const n = share(9, amount);
             for (let i = 0; i < n; i++) {
                 const a = i / n * TAU + rnd(-.2, .2), d = rnd(48, 74), dx = Math.cos(a) * d, dy = Math.sin(a) * d;
-                once(null, put(x, y, 'fx-star', '', box(rnd(12, 22))), [
+                fly('star', x, y, [
                     { transform: 'scale(.2)', easing: EASE.out },
                     { transform: `translate(${dx}px,${dy}px) rotate(200deg)`, offset: .6, easing: 'ease-in' },
                     { transform: `translate(${dx * 1.12}px,${dy * 1.12}px) rotate(300deg) scale(0)` },
-                ], 800);
+                ], 800, {}, rnd(.55, 1));
             }
         },
         blekksprut(x, y, amount) {
-            const n = pieces(9, amount);
+            const n = share(9, amount);
             for (let i = 0; i < n; i++) {
                 const a = i / n * TAU + rnd(-.25, .25), d = rnd(30, 62);
                 const at = `translate(${Math.cos(a) * d}px,${Math.sin(a) * d}px)`;
-                once(null, put(x, y, 'fx-ink', splat(i + rnd(1, 9)), box(rnd(10, 30))), [
+                fly('ink', x, y, [
                     { transform: 'scale(.3)', opacity: 1, easing: 'cubic-bezier(.1,.9,.3,1)' },
                     { transform: at, opacity: 1,  offset: .2 },
                     { transform: at, opacity: .9, offset: .6 },
                     { transform: at + ' scale(1.12)', opacity: 0 },
-                ], 950);
+                ], 950, {}, rnd(.33, 1));
             }
         },
         gnister(x, y, amount) {
-            const n = pieces(18, amount);
+            const n = share(18, amount);
             for (let i = 0; i < n; i++) {
                 const a = `rotate(${i * 360 / n + rnd(-7, 7)}deg) `, d = rnd(46, 84);
-                once(null, put(x, y, 'fx-line', '', box(3, 22)), [
+                fly('spark', x, y, [
                     { transform: a + 'translateY(-14px) scaleY(.4)', opacity: 1 },
                     { transform: a + `translateY(${-d}px)`, opacity: 1, offset: .5 },
                     { transform: a + `translateY(${-d - 12}px) scaleY(.05)`, opacity: 0 },
@@ -510,11 +594,11 @@ window.BingoFx = (function () {
             }
         },
         innsug(x, y, amount) {
-            const n = pieces(14, amount);
+            const n = share(14, amount);
             const at = (angle, d) => `translate(${Math.cos(angle) * d}px,${Math.sin(angle) * d}px)`;
             for (let i = 0; i < n; i++) {
                 const a = i / n * TAU, from = rnd(58, 80), to = rnd(34, 56);
-                once(null, put(x, y, 'fx-dot', '', box(7)), [
+                fly('dot', x, y, [
                     { transform: at(a, from) + ' scale(.3)', opacity: 0 },
                     { transform: at(a + .6, from * .72), opacity: 1, offset: .22, easing: 'ease-in' },
                     { transform: at(a + 1.5, 5), opacity: 1, offset: .5, easing: EASE.out },
@@ -538,15 +622,16 @@ window.BingoFx = (function () {
                     opacity: u > .9 ? .4 : 1,
                 });
             }
-            once(null, put(x, y, 'fx-fly', num), frames, FLIGHT_MS + 40);
+            fly('fly', x, y, frames, FLIGHT_MS + 40, {}, 1, String(num));
         },
         // Outlined copies grow away from it.
         ekko(x, y, num) {
             for (let i = 0; i < 4; i++) {
-                once(null, put(x, y, 'fx-echo', num), [
+                // Drawn at twice the size (style.css), so it is still sharp when grown
+                fly('echo', x, y, [
                     { transform: 'scale(1)', opacity: .95 },
                     { transform: `scale(${2.9 - i * .3})`, opacity: 0 },
-                ], 850, { delay: i * 110, easing: EASE.out });
+                ], 850, { delay: i * 110, easing: EASE.out }, .5, String(num));
             }
         },
     };
@@ -655,6 +740,9 @@ window.BingoFx = (function () {
 
     return {
         clear, setHover, click, newBall, count, confetti,
+        start, hold, prepare,
+        // True for a moment after something started; the background waits then.
+        busy: now => now < busyUntil,
         fill:  FILL,
         ring:  RING,
         burst: BURST,

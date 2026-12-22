@@ -13,7 +13,7 @@
     };
     const still = matchMedia('(prefers-reduced-motion: reduce)');
     const animate = (el, frames, ms, easing = 'ease-out') =>
-        (el && el.animate && !still.matches) ? el.animate(frames, { duration: ms, easing }) : null;
+        (el && el.animate && !still.matches) ? BingoFx.start(el.animate(frames, { duration: ms, easing })) : null;
 
     // ── Colours, worked out from the active theme ──────
     const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
@@ -148,6 +148,7 @@
             content.classList.remove('kp-slide');
             void content.offsetWidth;
             content.classList.add('kp-slide');
+            BingoFx.hold(content);      // its content is filled in first
         }
         bar.querySelectorAll('.kp-ink').forEach(el => el.remove());
         if (still.matches || !bar.animate) return;
@@ -157,11 +158,11 @@
         bar.appendChild(ink);
         bar.classList.add('sliding');
         const at = (el, more = '') => `translate(${el.offsetLeft}px, ${el.offsetTop}px)${more}`;
-        const run = ink.animate([
+        const run = animate(ink, [
             { transform: at(from) },
             { transform: at(to, ' scale(1.05, .92)'), offset: .72 },
             { transform: at(to) },
-        ], { duration: 260, easing: 'cubic-bezier(.3,.7,.3,1)' });
+        ], 260, 'cubic-bezier(.3,.7,.3,1)');
         const done = () => {
             ink.remove();
             if (!bar.querySelector('.kp-ink')) bar.classList.remove('sliding');
@@ -250,7 +251,9 @@
             return;
         }
         openNow.add(target);
-        if (!target.classList.contains('kp-switch')) target.classList.add('kp-opening');
+        if (target.classList.contains('kp-switch')) return;
+        target.classList.add('kp-opening');
+        BingoFx.hold(target);
     }));
     overlays.forEach(o => {
         watchOpen.observe(o, { attributes: true, attributeFilter: ['style'] });
