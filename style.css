@@ -319,6 +319,15 @@ body.layout-vertical #jackpot-btn-cell {
     justify-content: center;
 }
 
+/* Two quick taps are two calls, not a zoom, and holding a button doesn't
+   select its text. */
+body { touch-action: manipulation; }
+.ball-grid, button {
+    -webkit-user-select:   none;
+    user-select:           none;
+    -webkit-touch-callout: none;
+}
+
 .balls.spacer {
     cursor:         default;
     pointer-events: none;

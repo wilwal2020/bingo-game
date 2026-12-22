@@ -30,8 +30,9 @@ window.BingoFx = (function () {
         return e;
     }
 
-    // Theme colours live on <body> (see applyThemeColors).
-    const themeColor = name => getComputedStyle(document.body).getPropertyValue(name).trim();
+    // Theme colours are set on <body> (see applyThemeColors). Read from there,
+    // not as computed styles, which would make the browser restyle first.
+    const themeColor = name => document.body.style.getPropertyValue(name).trim();
 
     // ── Bookkeeping ──────────────────────────────────
     // Animations and helper elements are remembered on the element they belong

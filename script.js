@@ -92,6 +92,9 @@ const BUNDLED_SOUNDS = [
 
 // Game themes in order: default = no game, others = game 1-4
 const GAME_THEMES = ['blue', 'yellow', 'pink', 'grey'];
+// The localStorage entries (all JSON) that a settings file and a backup carry
+const SETTINGS_KEYS = ['bingoSettings', 'bingoThemeColors', 'bingoColorPresets',
+                       'bingoFlareSettings', 'bingoFunFacts', 'bingoGameGaps'];
 const COLOR_THEMES = ['default', 'blue', 'yellow', 'pink', 'grey']; // includes editable default
 const GAME_NAMES  = { default: 'Standard', blue: 'Spill 1', yellow: 'Spill 2', pink: 'Spill 3', grey: 'Spill 4' };
 const THEME_COLORS = { blue: '#007bff', yellow: '#ffdd00', pink: '#ff0095', grey: '#ffcd9e' };
@@ -1097,22 +1100,25 @@ class BingoApp {
         this.el.balls.forEach(ball => {
             ball.addEventListener('click', e => this.handleBallClick(e));
         });
+        // Tap twice to reset this game; hold to reset all of them. The click
+        // that ends a hold belongs to the hold and must not arm the reset.
+        let resetHeld = false;
         this.el.resetButton.addEventListener('click', e => {
+            if (resetHeld) { resetHeld = false; e.stopPropagation(); return; }
             if (!this.resetConfirm) this.playSound('select');
             this.handleReset(e);
         });
-        this.el.resetButton.addEventListener('mousedown', () => {
+        this.el.resetButton.addEventListener('pointerdown', () => {
+            resetHeld = false;
+            clearTimeout(this._resetHoldTimer);
             this._resetHoldTimer = setTimeout(() => {
-                this._resetHoldTimer = null;
+                resetHeld = true;
+                this.cancelResetConfirm();
                 this.openResetAllModal();
             }, 800);
         });
-        this.el.resetButton.addEventListener('mouseup', () => {
-            clearTimeout(this._resetHoldTimer);
-        });
-        this.el.resetButton.addEventListener('mouseleave', () => {
-            clearTimeout(this._resetHoldTimer);
-        });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(type =>
+            this.el.resetButton.addEventListener(type, () => clearTimeout(this._resetHoldTimer)));
         this.el.jackpotButton.addEventListener('click', () => {
             this.playSound('select');
             this.toggleJackpotMode();
@@ -1140,7 +1146,14 @@ class BingoApp {
 
         document.body.addEventListener('click', () => this.cancelResetConfirm());
 
-        // Close modals on backdrop click
+        // Close modals on backdrop click. The press has to have started on the
+        // backdrop as well: dragging out of a text field, or letting go after
+        // holding Reset, also ends in a click there.
+        let pressedOn = null;
+        document.addEventListener('pointerdown', e => { pressedOn = e.target; }, true);
+        const onBackdrop = (el, closeFn) => el && el.addEventListener('click', e => {
+            if (e.target === el && (!pressedOn || pressedOn === el)) closeFn();
+        });
         const backdropMap = [
             ['rekke-modal',          () => this.cancelRekkeChange()],
             ['session-modal',        () => this.promptUnsavedClose(() => this.closeSessionModal())],
@@ -1163,13 +1176,11 @@ class BingoApp {
             ['stats-modal',          () => this.closeStatsModal()],
             ['backups-modal',        () => this.closeBackupsModal()],
             ['suggest-save-modal',   () => { this.playSound('cancel'); this.el.suggestSaveModal.style.display = 'none'; }],
+            ['frequency-modal',      () => this.closeFrequencyModal()],
+            ['error-log-modal',      () => this.closeErrorLogModal()],
+            ['bingoview-modal',      () => this.closeBingoViewModal()],
         ];
-        backdropMap.forEach(([id, closeFn]) => {
-            const el = document.getElementById(id);
-            if (el) el.addEventListener('click', e => {
-                if (e.target === el) closeFn();
-            });
-        });
+        backdropMap.forEach(([id, closeFn]) => onBackdrop(document.getElementById(id), closeFn));
 
         // Keyboard input
         document.addEventListener('keydown', e => this.handleKeyInput(e));
@@ -1404,12 +1415,6 @@ class BingoApp {
         if (this.el.frequencyDisplay) {
             this.el.frequencyDisplay.addEventListener('change', () => this.renderFrequency());
         }
-        const freqOverlay = document.getElementById('frequency-modal');
-        if (freqOverlay) {
-            freqOverlay.addEventListener('click', e => {
-                if (e.target === freqOverlay) this.closeFrequencyModal();
-            });
-        }
 
         // Error log
         if (this.el.navErrorLog) {
@@ -1423,12 +1428,6 @@ class BingoApp {
         }
         if (this.el.errorLogClear) {
             this.el.errorLogClear.addEventListener('click', () => this.clearErrorLog());
-        }
-        const errOverlay = document.getElementById('error-log-modal');
-        if (errOverlay) {
-            errOverlay.addEventListener('click', e => {
-                if (e.target === errOverlay) this.closeErrorLogModal();
-            });
         }
         // Live-refresh the error list when new errors come in while open
         window.__bingoErrLogChanged = () => {
@@ -2037,11 +2036,6 @@ class BingoApp {
         body.style.setProperty('--accent-bright', brightenHex(c.accent, 1.4) || c.accent);
         body.style.setProperty('--balls-bright',  brightenHex(c.balls, 2) || c.balls);
 
-        // The background particle field caches the accent as an RGB triple and
-        // only refreshes on flare-setting edits — tell it the accent moved so
-        // the particles don't keep the previous theme's colour.
-        window.dispatchEvent(new Event('accentchange'));
-
         const danger = c.danger || '#ff4444';
         body.style.setProperty('--danger-color', danger);
         const dangerRgb = hexToRgb(danger);
@@ -2051,6 +2045,12 @@ class BingoApp {
         body.style.setProperty('--winner-color', winner);
         const winnerRgb = hexToRgb(winner);
         if (winnerRgb) body.style.setProperty('--winner-rgb', winnerRgb);
+
+        // Whatever keeps its own copy of these colours (the background dots,
+        // the panels) follows along. They read them from body.style: asking for
+        // computed styles here made the browser restyle the page three times
+        // over for every change of game.
+        window.dispatchEvent(new Event('accentchange'));
 
         // Sync completed ball fill with new colour (no RAF is running after completion)
         if (this._progressCompleted) {
@@ -2282,11 +2282,10 @@ class BingoApp {
     }
 
     exportSettings() {
-        const jsonKeys  = ['bingoSettings', 'bingoThemeColors', 'bingoColorPresets',
-                           'bingoFlareSettings', 'bingoFunFacts'];
+        this.flushPendingWrites();      // include what was changed just now
         const plainKeys = ['bingoTheme'];
         const data = {};
-        jsonKeys.forEach(k => {
+        SETTINGS_KEYS.forEach(k => {
             const val = localStorage.getItem(k);
             if (val !== null) try { data[k] = JSON.parse(val); } catch(e) {}
         });
@@ -2298,14 +2297,19 @@ class BingoApp {
             const val = localStorage.getItem(k);
             if (val !== null) data[k] = val;
         });
+        this._downloadJson(data, 'bingo-innstillinger.json');
+    }
+
+    _downloadJson(data, filename) {
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
         const url  = URL.createObjectURL(blob);
         const a    = document.createElement('a');
         a.href     = url;
-        a.download = 'bingo-innstillinger.json';
+        a.download = filename;
         document.body.appendChild(a);
         a.click();
-        document.body.removeChild(a);
+        a.remove();
+        // Safari still needs the URL for a moment after the click
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
@@ -2315,11 +2319,11 @@ class BingoApp {
         reader.onload = async (e) => {
             try {
                 const data = JSON.parse(e.target.result);
-                const jsonKeys  = ['bingoSettings', 'bingoThemeColors', 'bingoColorPresets',
-                                   'bingoFlareSettings', 'bingoFunFacts'];
                 const plainKeys = ['bingoTheme'];
                 let imported = 0;
-                jsonKeys.forEach(k => {
+                // Or a waiting write would land on top of the imported values
+                this.flushPendingWrites();
+                SETTINGS_KEYS.forEach(k => {
                     if (k in data) { localStorage.setItem(k, JSON.stringify(data[k])); imported++; }
                 });
                 plainKeys.forEach(k => {
@@ -2349,9 +2353,16 @@ class BingoApp {
     // ── Slot helpers ────────────────────────────────
     get slot() { return this.slots[this.currentTheme]; }
 
+    // The game being played, also while Spill 4 is on screen to pick a jackpot
+    get playedTheme() {
+        return (this.jackpotMode && this.jackpotPrevTheme) || this.currentTheme;
+    }
+
     saveSlotToStorage() {
         this.scheduleWrite('bingoSlots', () => JSON.stringify(this.slots));
-        this.scheduleWrite('bingoTheme', () => this.currentTheme);
+        // While a jackpot is being picked the board shows Spill 4, but the game
+        // being played is still the one before it.
+        this.scheduleWrite('bingoTheme', () => this.playedTheme);
     }
 
     loadFromStorage() {
@@ -2360,14 +2371,21 @@ class BingoApp {
         if (savedSlots) {
             try {
                 const parsed = JSON.parse(savedSlots);
-                // Merge in case new keys were added
-                ['default', ...GAME_THEMES].forEach(t => {
-                    if (parsed[t]) this.slots[t] = parsed[t];
-                    normalizeJackpot(this.slots[t]);
+                // Laid over a fresh slot, so anything missing gets its default
+                COLOR_THEMES.forEach(t => {
+                    const fresh = freshSlotState(), saved = parsed[t];
+                    if (saved && Array.isArray(saved.selectedNumbers)) {
+                        normalizeJackpot(saved);
+                        this.slots[t] = {
+                            ...fresh, ...saved,
+                            thresholds:   { ...fresh.thresholds,   ...saved.thresholds },
+                            loggedRekkes: { ...fresh.loggedRekkes, ...saved.loggedRekkes },
+                        };
+                    }
                 });
             } catch(e) {}
         }
-        this.currentTheme = savedTheme;
+        this.currentTheme = COLOR_THEMES.includes(savedTheme) ? savedTheme : 'default';
 
         // Restore average filter
         const savedFilter = localStorage.getItem('bingoAvgFilter');
@@ -2476,11 +2494,7 @@ class BingoApp {
         this.updateCounter();
         this.updateChances();
         this.updateAverageHighlight();
-        this.updateGameIndicator();
-        this.checkSaveSessionButton();
-        this.updateRekke3BtnState();
-        this.updateSpillFerdig();
-        this.updateWinnerIndicator();
+        this.checkSaveSessionButton();      // and everything about the logged rekker
     }
 
     // ── Ball Click Handling ──────────────────────────
@@ -2503,12 +2517,13 @@ class BingoApp {
         const num  = String(number);
         const list = jackpotList(this.slot);
         const at   = list.indexOf(num);
+        // A number that is already called can no longer be a jackpot
+        if (at < 0 && this.slot.selectedNumbers.includes(num)) return;
         if (at >= 0) {
             list.splice(at, 1);
-            // Animate the circle breaking before removing it
-            ball.classList.add('jackpot-break');
+            this._breakJackpot(ball, num);
             setTimeout(() => {
-                ball.classList.remove('jackpot', 'jackpot-break');
+                if (jackpotList(this.slot).includes(num)) return;   // picked again meanwhile
                 // Still picking: the ball goes back to being one you can take.
                 if (this.jackpotMode && !ball.classList.contains('clicked') &&
                     !ball.dataset.skipBall) ball.classList.add('jackpot-highlight');
@@ -2524,6 +2539,17 @@ class BingoApp {
         this.updateJackpotButton();
         this.saveSlotToStorage();
         this.bvSendJackpot();
+    }
+
+    // Plays the jackpot square breaking. Afterwards the ball shows whatever is
+    // true by then: the number may have been set again, or the game switched.
+    _breakJackpot(ball, number) {
+        ball.classList.add('jackpot-break');
+        clearTimeout(ball._breakTimer);
+        ball._breakTimer = setTimeout(() => {
+            ball.classList.remove('jackpot-break');
+            ball.classList.toggle('jackpot', jackpotList(this.slot).includes(number));
+        }, 400);
     }
 
     // While picking, the button is both the way out and the tally of what is
@@ -2561,39 +2587,17 @@ class BingoApp {
         if (nums.includes(number)) {
             if (this.settings.oneWay) return; // one-way: ignore deselect clicks
             this.playSound('close');
-            this.slot.selectedNumbers = nums.filter(n => n !== number);
-            BingoFx.clear(ball);
-            this.stopBigNumberAnim();
-            ball.classList.remove('clicked', 'recently-selected', 'last-clicked');
-            if (this._lastClickedBall === ball) this._lastClickedBall = null;
-            // Fall back to the most recent remaining call — deselecting an OLD
-            // number shouldn't blank the big display; only deselecting the
-            // latest call should step the display back to the previous one.
-            const remaining = this.slot.selectedNumbers;
-            this.slot.bigNumber = remaining.length ? remaining[remaining.length - 1] : '';
-            this.el.bigNumberText.textContent = this.slot.bigNumber;
-            if (this.slot.bigNumber && !this._lastClickedBall) {
-                const newLast = this.el.ballMap.get(this.slot.bigNumber);
-                if (newLast) {
-                    newLast.classList.add('last-clicked');
-                    this._lastClickedBall = newLast;
-                }
-            }
-            this.bvSendUncall(number);
-            // The fact belongs to the call that is being taken back.
-            if (String(this._funFactShownFor) === String(number)) this.hideFunFact();
+            this.uncallNumber(number);
+            return;
         } else {
             // If this is one of the jackpot numbers being called, break its
-            // circle — the others stay where they are.
-            if (jackpotList(this.slot).includes(String(number))) {
-                ball.classList.add('jackpot-break');
-                setTimeout(() => {
-                    ball.classList.remove('jackpot', 'jackpot-break');
-                    this.slot.jackpotNumbers =
-                        jackpotList(this.slot).filter(n => n !== String(number));
-                    this.saveSlotToStorage();
-                    this.bvSendJackpot();
-                }, 400);
+            // circle — the others stay where they are. Remembered as called, so
+            // that taking the number back sets the jackpot again.
+            if (jackpotList(this.slot).includes(number)) {
+                this.slot.jackpotNumbers = jackpotList(this.slot).filter(n => n !== number);
+                this.slot.jackpotCalled  = [...(this.slot.jackpotCalled || []), number];
+                this._breakJackpot(ball, number);
+                setTimeout(() => this.bvSendJackpot(), 400);   // after the call itself
             }
             const isFirstOfRekke = nums.length === (this.slot.countAtLastRekkeChange || 0);
             // First call of a game closes the break that started when the
@@ -2636,6 +2640,38 @@ class BingoApp {
             if (!flies) this.startBigNumberProgress();
             setTimeout(() => ball.classList.remove('recently-selected'), 800);
         }
+        this.updateDisplay();
+        this.saveSlotToStorage();
+    }
+
+    // Takes a called number back. A click on a called ball, Angre, Backspace and
+    // a typed digit that turned out to start a two-digit number all end here.
+    uncallNumber(number) {
+        const slot = this.slot, ball = this.el.ballMap.get(number);
+        if (!ball) return;
+        slot.selectedNumbers = slot.selectedNumbers.filter(n => n !== number);
+        BingoFx.clear(ball);
+        this.stopBigNumberAnim();
+        ball.classList.remove('clicked', 'recently-selected', 'last-clicked');
+        // The big ball shows the latest call that is left, whether or not that
+        // is the one it was showing already.
+        slot.bigNumber = slot.selectedNumbers[slot.selectedNumbers.length - 1] || '';
+        this.el.bigNumberText.textContent = slot.bigNumber;
+        if (this._lastClickedBall) this._lastClickedBall.classList.remove('last-clicked');
+        this._lastClickedBall = this.el.ballMap.get(slot.bigNumber) || null;
+        if (this._lastClickedBall) this._lastClickedBall.classList.add('last-clicked');
+        // A jackpot that was called by mistake is a jackpot again
+        if ((slot.jackpotCalled || []).includes(number)) {
+            slot.jackpotCalled  = slot.jackpotCalled.filter(n => n !== number);
+            slot.jackpotNumbers = [...jackpotList(slot), number];
+            clearTimeout(ball._breakTimer);
+            ball.classList.remove('jackpot-break');
+            ball.classList.add('jackpot');
+            this.bvSendJackpot();
+        }
+        this.bvSendUncall(number);
+        // The fact belongs to the call that is being taken back.
+        if (String(this._funFactShownFor) === number) this.hideFunFact();
         this.updateDisplay();
         this.saveSlotToStorage();
     }
@@ -2692,34 +2728,32 @@ class BingoApp {
         const isWhite = !!this._fillIsWhite;
         this._progressCompleted = false;
 
-        // Read initial colours for background setup. We snapshot the accent
-        // once at run start instead of re-reading each frame: getComputedStyle
-        // forces a style flush, which on iPad costs measurable time at 60fps.
-        // Live accent edits during a single ~5s progress run are vanishingly
-        // rare; the next call picks up the new value.
-        const initAccent = getComputedStyle(document.body)
-            .getPropertyValue('--accent-color').trim() || '#F1B924';
-        const initBgColor = isWhite ? initAccent : '#ffffff';
+        // The accent is taken once per run; the next call picks up an edit.
+        const accent      = this.themeColors[this.currentTheme].accent;
+        const fillColor   = isWhite ? '#ffffff' : accent;
+        const bigNumberBg = isWhite ? accent : '#ffffff';
 
+        // The colour behind the fill changes at once: its transition is off
+        // until the change has been painted (see draw below).
         this.el.bigNumber.style.transition = 'none';
-        this.el.bigNumber.style.backgroundColor = initBgColor;
-        void this.el.bigNumber.offsetWidth;
-        this.el.bigNumber.style.transition = '';
+        this.el.bigNumber.style.backgroundColor = bigNumberBg;
 
         fill.innerHTML = '';
         const canvas = document.createElement('canvas');
         fill.appendChild(canvas);
 
-        // Read dimensions once — avoids a forced reflow on every animation frame
-        canvas.width  = fill.offsetWidth;
-        canvas.height = fill.offsetHeight;
+        // Kept up to date by an observer, so a call needn't stop to measure
+        if (!this._fillSize) {
+            this._fillSize = [fill.offsetWidth, fill.offsetHeight];
+            if (window.ResizeObserver) new ResizeObserver(() => {
+                this._fillSize = [fill.offsetWidth, fill.offsetHeight];
+            }).observe(fill);
+        }
+        [canvas.width, canvas.height] = this._fillSize;
 
         const ctx = canvas.getContext('2d');
         const startTime = performance.now();
-        const fillColor = isWhite ? '#ffffff' : initAccent;
-        const bigNumberBg = isWhite ? initAccent : '#ffffff';
-        // Apply once; no need to re-set every frame
-        this.el.bigNumber.style.backgroundColor = bigNumberBg;
+        let frames = 0;
 
         const drawFrame = (p, elapsed) => {
             const w = canvas.width, h = canvas.height;
@@ -2795,6 +2829,7 @@ class BingoApp {
             const progress = Math.min(elapsed / duration, 1);
 
             drawFrame(progress, elapsed);
+            if (++frames === 2) this.el.bigNumber.style.transition = '';
 
             if (progress < 1) {
                 this._progressRaf = requestAnimationFrame(draw);
@@ -3022,15 +3057,12 @@ class BingoApp {
 
     switchTheme(newTheme) {
         if (newTheme === this.currentTheme) return;
-        if (this.jackpotMode) this.clearJackpotHighlight();
         this.currentTheme = newTheme;
+        if (this.jackpotMode) this.clearJackpotHighlight();
         this.playSound('switch');
         this.resetProgressBar();
         this.saveSlotToStorage();
         this.applySlotToDOM();
-        this.updateAverages();
-        this.updateBlockEstimate();
-        this.syncSettingsThemeSwitcher();
         this.bvSendState();
     }
 
@@ -3109,7 +3141,8 @@ class BingoApp {
         const counts = [0, 0, 0];
         const keys = ['rekke1', 'rekke2', 'rekke3'];
         src.forEach(session => {
-            session.games.forEach(game => {
+            (session.games || []).forEach(game => {
+                if (!game) return;
                 keys.forEach((k, i) => {
                     if (game[k] !== null && game[k] !== undefined && game[k] !== '') {
                         sums[i]  += Number(game[k]);
@@ -3386,22 +3419,17 @@ class BingoApp {
         this.saveSlotToStorage();
         // Clear pending winners after save
         localStorage.removeItem('bingoPendingWinners');
-        this.closeSessionModal();
+        this.closeSessionModal(true);
         this.checkSaveSessionButton();
-        this.updateAverages();
-        this.updateGameIndicator();
-        this.updateViewerCounts();
-        // If dynamic mode, the new session shifts the average — restart so it's live
-        if (!this.settings.countdownFixed) this.startCountdown();
-        this.updateWinnerIndicator();
+        this.sessionsChanged();
 
         // Automatic backup: internal IndexedDB snapshot always; file download
         // too unless the user switched it off in settings.
         this.performAutoBackup();
     }
 
-    closeSessionModal() {
-        this.playSound('cancel');
+    closeSessionModal(quiet = false) {
+        if (!quiet) this.playSound('cancel');
         this.el.sessionModal.style.display = 'none';
     }
 
@@ -3413,7 +3441,7 @@ class BingoApp {
                         'edit-win-modal',
                         'settings-modal','upload-sound-modal','bingoview-modal',
                         'funfact-modal','claim-qr-modal','stats-modal','frequency-modal',
-                        'graph-modal'];
+                        'graph-modal','error-log-modal'];
         const anyOpen = modals.some(id => document.getElementById(id).style.display === 'flex');
         if (!anyOpen) document.body.style.overflow = '';
     }
@@ -3423,7 +3451,8 @@ class BingoApp {
         const isFs = document.body.classList.toggle('fullscreen');
         // Also attempt native fullscreen alongside CSS mode
         if (isFs) {
-            document.documentElement.requestFullscreen().catch(() => {});
+            // Older iPads have no such method; the CSS mode alone does the job there
+            document.documentElement.requestFullscreen?.().catch(() => {});
         } else {
             if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
         }
@@ -3485,8 +3514,8 @@ class BingoApp {
         if (notice) notice.classList.toggle('bv-win-modal-logging', logging);
     }
 
-    closeWinnerModal() {
-        this.playSound('cancel');
+    closeWinnerModal(quiet = false) {
+        if (!quiet) this.playSound('cancel');
         this.el.winnerModal.style.display = 'none';
         this._syncWinnerModalLayering();
         this.restoreBodyScroll();
@@ -3649,14 +3678,19 @@ class BingoApp {
         localStorage.setItem('bingoPendingWinners', JSON.stringify(pending));
 
         // Auto-log rekke and advance (skip confirmation prompt)
+        const gameEnds = currentRekke === 'Rekke3' && this.slot.loggedRekkes.Rekke3 === null;
         this.slot.loggedRekkes[currentRekke] = ballCount;
+        if (gameEnds) {
+            this.markGameEnded();
+            this.startNextGameCountdown();
+        }
         const order   = ['Rekke1','Rekke2','Rekke3'];
         const currIdx = order.indexOf(currentRekke);
         if (currIdx < 2) {
             this.applyRekkeChange(order[currIdx + 1], true);
         }
 
-        this.closeWinnerModal();
+        this.closeWinnerModal(true);
         this.checkSaveSessionButton();
         this.saveSlotToStorage();
         this.showWinnerFlash();
@@ -4115,9 +4149,9 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         list.innerHTML = '';
 
         if (playerWins.length === 0) {
-            list.innerHTML = '<div style="text-align:center;color:rgba(255,255,255,.3);padding:24px">Ingen seiere funnet.</div>';
+            list.innerHTML = '<div style="text-align:center;color:rgba(255,255,255,.3);padding:24px">Ingen seirer funnet.</div>';
         } else {
-            [...playerWins].reverse().forEach(session => {
+            playerWins.forEach(session => {
                 const date    = new Date(session.date);
                 const dateStr = date.toLocaleDateString('no-NO', { day:'numeric', month:'short', year:'numeric' });
                 const sessionMoney = session.wins.reduce((a, w) => a + (w.prize || 0), 0);
@@ -4163,7 +4197,9 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         // array — treat it as read-only. Use saveSessions() to persist.
         if (this._sessionsCache) return this._sessionsCache;
         try {
-            this._sessionsCache = JSON.parse(localStorage.getItem('bingoSessions') || '[]');
+            this._sessionsCache = (JSON.parse(localStorage.getItem('bingoSessions')) || [])
+                .filter(s => s && typeof s === 'object');
+            this._sessionsCache.forEach(s => { if (!Array.isArray(s.games)) s.games = []; });
         } catch(e) {
             this._sessionsCache = [];
         }
@@ -4173,6 +4209,21 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
     saveSessions(sessions) {
         this._sessionsCache = sessions;
         localStorage.setItem('bingoSessions', JSON.stringify(sessions));
+    }
+
+    // Refreshes what is worked out from the saved sessions: the averages on the
+    // main page, the block estimate, the expected end time, and the session
+    // window when it is open.
+    sessionsChanged() {
+        this.updateAverages();
+        this.updateBlockEstimate();
+        if (!this.settings.countdownFixed) this.startCountdown();
+        if (this.el.viewerModal.style.display !== 'flex') return;
+        const sessions = this.getSessions();
+        this.updateViewerCounts(sessions);
+        this.updateViewerAverages(sessions);
+        this.updateWinOdds(sessions);
+        this.renderSessionList(sessions);
     }
 
     getCallHistory() {
@@ -4285,6 +4336,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
     }
 
     buildBackupPayload() {
+        this.flushPendingWrites();      // include what was changed just now
         const payload = {
             format:      'geithus-bingo-backup-v1',
             exported:    new Date().toISOString(),
@@ -4293,7 +4345,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
             manualWins:  this.getManualWins(),
             callHistory: this.getCallHistory(),
         };
-        ['bingoSettings', 'bingoThemeColors', 'bingoColorPresets', 'bingoFlareSettings'].forEach(k => {
+        SETTINGS_KEYS.forEach(k => {
             const v = localStorage.getItem(k);
             if (v !== null) try { payload[k] = JSON.parse(v); } catch(e) {}
         });
@@ -4326,13 +4378,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
 
     _downloadBackupFile(payload) {
         try {
-            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-            const url  = URL.createObjectURL(blob);
-            const a    = document.createElement('a');
-            a.href     = url;
-            a.download = `geithus-bingo-backup-${new Date().toISOString().slice(0,10)}.json`;
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            this._downloadJson(payload, `geithus-bingo-backup-${new Date().toISOString().slice(0,10)}.json`);
         } catch(e) {}
     }
 
@@ -4991,6 +5037,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         this._funFactShownFor = key;
 
         clearTimeout(this._funFactTimer);
+        clearTimeout(this._funFactOutTimer);    // or the last fact's exit hides this one
         el.funfactPop.classList.remove('funfact-pop-out');
         el.funfactPop.style.display = 'flex';
         this.positionFunFact();
@@ -5251,10 +5298,11 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         if (display === 'grid') {
             const grid = document.createElement('div');
             grid.className = 'freq-grid';
+            const min = Math.min(...counts.slice(1));
             for (let n = 1; n <= 90; n++) {
                 const cell = document.createElement('div');
                 cell.className = 'freq-cell';
-                const heat = window.BingoPanels?.heat(counts[n], max, Math.min(...counts.slice(1)));
+                const heat = window.BingoPanels?.heat(counts[n], max, min);
                 cell.style.backgroundColor = heat ? heat.bg : this._freqColor(counts[n], max);
                 if (heat) cell.style.color = heat.fg;
                 cell.title = `Tall ${n}: ${counts[n]} kall`;
@@ -5438,11 +5486,13 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
     openErrorLogModal() {
         this.playSound('select');
         this.el.errorLogModal.style.display = 'flex';
+        document.body.style.overflow = 'hidden';
         this.renderErrorLog();
     }
     closeErrorLogModal() {
         this.playSound('cancel');
         this.el.errorLogModal.style.display = 'none';
+        this.restoreBodyScroll();
     }
     renderErrorLog() {
         const list = (window.bingoErrorLog && window.bingoErrorLog.get()) || [];
@@ -5562,6 +5612,8 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
 
     handleKeyInput(e) {
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+        // Ctrl+1, Ctrl+- and the like belong to the browser
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
 
         // Topmost open modal (or null) — drives every key branch below
         const modal = this._openModalEntry();
@@ -5672,7 +5724,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
             // so two-digit entry is never interrupted.
             if (this.typingBuffer.length === 0 && this._isCallLocked()) return;
 
-            const overwrite = this.settings.typingOverwrite;
+            const overwrite = this.settings.typingOverwrite && !this.jackpotMode;
 
             if (overwrite && this.typingBuffer.length === 1) {
                 // Second digit arrived within overwrite window
@@ -5689,12 +5741,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
                 const firstStr = String(firstNum);
                 if (this._lastOverwriteNum === firstNum &&
                     this.slot.selectedNumbers.includes(firstStr)) {
-                    this.slot.selectedNumbers = this.slot.selectedNumbers.filter(n => n !== firstStr);
-                    const prevBall = this.el.ballMap.get(firstStr);
-                    if (prevBall) prevBall.classList.remove('clicked', 'recently-selected', 'last-clicked');
-                    if (this._lastClickedBall && this._lastClickedBall.dataset.num === firstStr) {
-                        this._lastClickedBall = null;
-                    }
+                    this.uncallNumber(firstStr);
                 }
                 this._lastOverwriteNum = null;
                 this.resetProgressBar();
@@ -5767,7 +5814,9 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
             const numStr = String(num);
             if (!this.slot.selectedNumbers.includes(numStr)) {
                 const ball = this.el.ballMap.get(numStr);
-                if (ball) {
+                if (ball && this.jackpotMode) {
+                    this.handleJackpotClick(ball, numStr);
+                } else if (ball) {
                     this.handleNormalClick(ball, numStr);
                     // Arm the safety lockout so a stray keypad tap right after
                     // this call is ignored (see keyboard handler / callSafetyDelay).
@@ -5792,6 +5841,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
     }
 
     drawRandomNumber() {
+        if (this.jackpotMode) return;   // it would be called in Spill 4
         const called = new Set(this.slot.selectedNumbers);
         const remaining = [];
         for (let n = 1; n <= 90; n++) {
@@ -5805,30 +5855,8 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
 
     undoLastNumber() {
         const nums = this.slot.selectedNumbers;
-        if (nums.length === 0) return;
-        const lastNum = nums[nums.length - 1];
-        const ball = this.el.ballMap.get(lastNum);
-        if (ball) {
-            this.slot.selectedNumbers = nums.slice(0, -1);
-            BingoFx.clear(ball);
-            this.stopBigNumberAnim();
-            ball.classList.remove('clicked', 'recently-selected', 'last-clicked');
-            if (this._lastClickedBall === ball) this._lastClickedBall = null;
-            // Re-mark new last as last-clicked
-            const prev = this.slot.selectedNumbers;
-            this.slot.bigNumber = prev.length > 0 ? prev[prev.length - 1] : '';
-            this.el.bigNumberText.textContent = this.slot.bigNumber;
-            if (this.slot.bigNumber) {
-                const newLast = this.el.ballMap.get(this.slot.bigNumber);
-                if (newLast) {
-                    newLast.classList.add('last-clicked');
-                    this._lastClickedBall = newLast;
-                }
-            }
-            this.updateDisplay();
-            this.saveSlotToStorage();
-            this.bvSendUncall(lastNum);
-        }
+        if (this.jackpotMode || nums.length === 0) return;
+        this.uncallNumber(nums[nums.length - 1]);
     }
 
     // ── Export / Import ──────────────────────────────
@@ -5844,13 +5872,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
             manualWins:  this.getManualWins(),
             callHistory: this.getCallHistory(),
         };
-        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-        const url  = URL.createObjectURL(blob);
-        const a    = document.createElement('a');
-        a.href     = url;
-        a.download = `geithus-bingo-sesjoner-${new Date().toISOString().slice(0,10)}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
+        this._downloadJson(payload, `geithus-bingo-sesjoner-${new Date().toISOString().slice(0,10)}.json`);
     }
 
     importSessions(event) {
@@ -5863,8 +5885,11 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
                 // v2 = object wrapper with sessions + players/manualWins/callHistory.
                 // v1 = bare array of sessions.
                 const isV2 = parsed && !Array.isArray(parsed) && Array.isArray(parsed.sessions);
-                const imported = isV2 ? parsed.sessions : parsed;
-                if (!Array.isArray(imported)) throw new Error('Ugyldig format');
+                const list = isV2 ? parsed.sessions : parsed;
+                if (!Array.isArray(list)) throw new Error('Ugyldig format');
+                const imported = list.filter(s =>
+                    s && Array.isArray(s.games) && !isNaN(new Date(s.date || NaN)));
+                const damaged  = list.length - imported.length;
 
                 const existing  = this.getSessions();
                 const existDates = new Set(existing.map(s => s.date));
@@ -5903,10 +5928,9 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
                     localStorage.setItem('bingoCallHistory', JSON.stringify(hist));
                 }
 
-                this.renderSessionList();
-                this.updateAverages();
-                this.updateViewerCounts();
-                alert(`Importert ${toAdd.length} nye sesjon(er). ${imported.length - toAdd.length} duplikat(er) hoppet over.`);
+                this.sessionsChanged();
+                alert(`Importert ${toAdd.length} nye sesjon(er). ${imported.length - toAdd.length} duplikat(er) hoppet over.`
+                    + (damaged ? ` ${damaged} ødelagt(e) hoppet over.` : ''));
             } catch(err) {
                 alert('Kunne ikke lese filen. Kontroller at det er en gyldig JSON-fil.');
             }
@@ -5921,11 +5945,13 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         const sessions = this.getSessions();
         if (sessions.length === 0) return { hours: 22, minutes: 8 }; // fallback
 
+        // Past midnight still belongs to the same evening
         const times = sessions.map(s => {
-            const d = new Date(s.date);
-            return d.getHours() * 60 + d.getMinutes();
-        });
-        const avgMinutes = Math.round(times.reduce((a, b) => a + b, 0) / times.length);
+            const d = new Date(s.date), h = d.getHours();
+            return (h < 6 ? h + 24 : h) * 60 + d.getMinutes();
+        }).filter(Number.isFinite);
+        if (!times.length) return { hours: 22, minutes: 8 };
+        const avgMinutes = Math.round(times.reduce((a, b) => a + b, 0) / times.length) % (24 * 60);
         return { hours: Math.floor(avgMinutes / 60), minutes: avgMinutes % 60 };
     }
 
@@ -5936,29 +5962,26 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         this.el.resetAllModal.style.display = 'flex';
     }
 
-    closeResetAllModal() {
-        this.playSound('cancel');
+    closeResetAllModal(quiet = false) {
+        if (!quiet) this.playSound('cancel');
         this.el.resetAllModal.style.display = 'none';
         this.restoreBodyScroll();
     }
 
     performResetAll() {
         this.playSound('reset-hard');
+        COLOR_THEMES.forEach(t => { this.slots[t] = freshSlotState(); });
+        this.currentTheme = GAME_THEMES[0];   // Auto-select game 1 after reset
         this.clearJackpotHighlight();
         this.resetProgressBar();
         this.stopNextGameCountdown();
-        GAME_THEMES.forEach(t => { this.slots[t] = freshSlotState(); });
-        this.slots['default'] = freshSlotState();
         localStorage.removeItem('bingoPendingWinners');
-        this.closeResetAllModal();
-        this.el.resetButton.textContent = 'Reset';
-        this.el.resetButton.classList.remove('confirm');
-        this.resetConfirm = false;
+        this.closeResetAllModal(true);
+        this.cancelResetConfirm();
 
-        this.updateAverages();
-        this.switchTheme(GAME_THEMES[0]);   // Auto-select game 1 after reset
-        this.saveSlotToStorage();
         this.applySlotToDOM();
+        this.updateAverages();
+        this.saveSlotToStorage();
         this.bvSendReset('all');
     }
 
@@ -6150,16 +6173,8 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         const canvas  = this.el.graphCanvas;
         const ctx     = canvas.getContext('2d');
         const sessions = this.getSessions().filter(s => s.games && s.games.length);
-        if (sessions.length < 2) {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.fillStyle = 'rgba(255,255,255,.3)';
-            ctx.font = '16px Trebuchet MS';
-            ctx.textAlign = 'center';
-            ctx.fillText('Ikke nok data enda (minimum 2 sesjoner)', canvas.width / 2, canvas.height / 2);
-            return;
-        }
 
-        // Set canvas resolution
+        // Set canvas resolution (which also clears it)
         const dpr  = window.devicePixelRatio || 1;
         const rect = canvas.getBoundingClientRect();
         canvas.width  = rect.width  * dpr;
@@ -6167,6 +6182,15 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         ctx.scale(dpr, dpr);
         const W = rect.width;
         const H = rect.height;
+
+        if (sessions.length < 2) {
+            this.el.graphLegend.innerHTML = '';
+            ctx.fillStyle = 'rgba(255,255,255,.55)';
+            ctx.font = '16px Trebuchet MS';
+            ctx.textAlign = 'center';
+            ctx.fillText('Ikke nok data enda (minimum 2 sesjoner)', W / 2, H / 2);
+            return;
+        }
 
         if (this.graphMode === 'blokker') { this.drawBlocksGraph(ctx, W, H, sessions); return; }
 
@@ -6525,14 +6549,18 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         });
         list.appendChild(head);
 
+        // One formatter for the whole list; making one per row is slow
+        const dates = new Intl.DateTimeFormat('no-NO', {
+            weekday: 'short', year: 'numeric', month: 'short', day: 'numeric'
+        });
+
         // Newest first
+        const rows = document.createDocumentFragment();
         [...sessions].reverse().forEach((session, reversedIdx) => {
             const realIdx    = sessions.length - 1 - reversedIdx;
             const isInFilter = realIdx >= activeStartIdx;
             const date = new Date(session.date);
-            const dateStr = date.toLocaleDateString('no-NO', {
-                weekday: 'short', year: 'numeric', month: 'short', day: 'numeric'
-            });
+            const dateStr = isNaN(date) ? 'Ukjent dato' : dates.format(date);
 
             const hasWinners = session.winners && session.winners.length > 0;
             let cls = 'session-list-item';
@@ -6545,6 +6573,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
             // Click to expand/collapse winner details
             item.addEventListener('click', (e) => {
                 if (e.target.closest('.session-item-actions')) return;
+                if (hasWinners && !item.querySelector('.session-winner-details')) addDetails();
                 item.classList.toggle('expanded');
             });
 
@@ -6657,8 +6686,8 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
             actions.appendChild(deleteBtn);
             item.appendChild(actions);
 
-            // Expandable winner details (shown on click)
-            if (hasWinners) {
+            // Winner details, made the first time the row is opened
+            const addDetails = () => {
                 const details = document.createElement('div');
                 details.className = 'session-winner-details';
                 const winnerLines = session.winners.map((w, wi) => {
@@ -6674,10 +6703,11 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
                     });
                 });
                 item.appendChild(details);
-            }
+            };
 
-            list.appendChild(item);
+            rows.appendChild(item);
         });
+        list.appendChild(rows);
     }
 
     // ── Edit Session ─────────────────────────────────
@@ -6694,6 +6724,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         const localDt = `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`
                       + `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
         this.el.editSessionDateInput.value = localDt;
+        this._editSessionDateWas = this.el.editSessionDateInput.value;
 
         const grid = this.el.editSessionGrid;
         grid.innerHTML = '';
@@ -6842,10 +6873,18 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         });
         sessions[this.editingSessionIdx].winners = winners;
 
-        // Save edited date if the user changed it
+        // Save the date only if it was changed. The field has no seconds, and
+        // the exact date is what the import recognises a session by. The called
+        // numbers are filed under the same date, so they move along.
         const rawDt = this.el.editSessionDateInput.value;
-        if (rawDt) {
-            sessions[this.editingSessionIdx].date = new Date(rawDt).toISOString();
+        if (rawDt && rawDt !== this._editSessionDateWas) {
+            const session = sessions[this.editingSessionIdx];
+            const date    = new Date(rawDt).toISOString();
+            const history = this.getCallHistory();
+            history.forEach(h => { if (h && h.date === session.date) h.date = date; });
+            history.sort((a, b) => new Date(a.date) - new Date(b.date));
+            localStorage.setItem('bingoCallHistory', JSON.stringify(history));
+            session.date = date;
         }
 
         // Keep history chronological — the "siste N" filter, the graph and
@@ -6854,16 +6893,12 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
 
         this.saveSessions(sessions);
 
-        this.closeEditSessionModal();
-        this.renderSessionList();
-        this.updateAverages();
-        this.updateViewerCounts();
-        // Refresh dynamic countdown in case the edited time affects the average
-        if (!this.settings.countdownFixed) this.startCountdown();
+        this.closeEditSessionModal(true);
+        this.sessionsChanged();
     }
 
-    closeEditSessionModal() {
-        this.playSound('cancel');
+    closeEditSessionModal(quiet = false) {
+        if (!quiet) this.playSound('cancel');
         this.el.editSessionModal.style.display = 'none';
         this.editingSessionIdx = null;
     }
@@ -6878,16 +6913,19 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
     confirmDelete() {
         this.playSound('confirm');
         const sessions = this.getSessions().slice();
-        sessions.splice(this.deletingSessionIdx, 1);
+        const [gone] = sessions.splice(this.deletingSessionIdx, 1);
         this.saveSessions(sessions);
-        this.closeDeleteModal();
-        this.renderSessionList();
-        this.updateAverages();
-        this.updateViewerCounts();
+        // Its called numbers go too, or Frekvens would keep counting them
+        if (gone) {
+            localStorage.setItem('bingoCallHistory', JSON.stringify(
+                this.getCallHistory().filter(h => !h || h.date !== gone.date)));
+        }
+        this.closeDeleteModal(true);
+        this.sessionsChanged();
     }
 
-    closeDeleteModal() {
-        this.playSound('cancel');
+    closeDeleteModal(quiet = false) {
+        if (!quiet) this.playSound('cancel');
         this.el.deleteModal.style.display = 'none';
         this.deletingSessionIdx = null;
     }
@@ -6906,9 +6944,9 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
 
     performReset() {
         this.playSound('reset');
+        this.slots[this.currentTheme] = freshSlotState();
         this.clearJackpotHighlight();
         this.resetProgressBar();
-        this.slots[this.currentTheme] = freshSlotState();
         // Remove pending winners for this game
         const pending = this.getPendingWinners().filter(w => w.game !== this.currentTheme);
         localStorage.setItem('bingoPendingWinners', JSON.stringify(pending));
@@ -6936,11 +6974,13 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         this.jackpotPrevTheme = null;
         this.updateJackpotButton();
         this.el.balls.forEach(b => b.classList.remove('jackpot-highlight'));
-        if (returnToPrev && prev) {
+        if (!prev) return;
+        if (returnToPrev) {
             this.currentTheme = prev;
-            this.saveSlotToStorage();
             this.applySlotToDOM();
         }
+        this.saveSlotToStorage();
+        this.bvSendState();
     }
 
     toggleJackpotMode() {
@@ -6967,6 +7007,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
                 if (!b.classList.contains('clicked') && !b.dataset.skipBall &&
                     !set.has(b.dataset.num)) b.classList.add('jackpot-highlight');
             });
+            this._bvUpdatePaperHighlights();    // the rings belong to the game that was left
         } else {
             this.playSound('cancel');
             const nums = jackpotList(this.slot);
@@ -7142,6 +7183,32 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         return this._audioCtx;
     }
 
+    // Browsers start the sound engine asleep, and iOS puts it in a state of its
+    // own ("interrupted") after a phone call or a locked screen.
+    _wakeAudio(ctx) {
+        if (ctx.state === 'running' || !ctx.resume) return;
+        const p = ctx.resume();
+        if (p && p.catch) p.catch(() => {});
+    }
+
+    // Loads and decodes a sound file, once however many ask for it.
+    _loadWav(key, src) {
+        if (!this._wavBuffers) this._wavBuffers = {};
+        if (!this._wavLoading) this._wavLoading = {};
+        if (this._wavBuffers[key]) return Promise.resolve(this._wavBuffers[key]);
+        if (!this._wavLoading[key]) {
+            const ctx = this.getAudioContext();
+            const job = fetch(src)
+                .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+                .then(ab => ctx.decodeAudioData(ab))
+                .then(buf => (this._wavBuffers[key] = buf));
+            this._wavLoading[key] = job;
+            const done = () => { delete this._wavLoading[key]; };
+            job.then(done, done);
+        }
+        return this._wavLoading[key];
+    }
+
     // ── Sound Upload ─────────────────────────────────
     openUploadSoundModal() {
         this.playSound('select');
@@ -7153,8 +7220,8 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         this.el.uploadSoundModal.style.display = 'flex';
     }
 
-    closeUploadSoundModal() {
-        this.playSound('cancel');
+    closeUploadSoundModal(quiet = false) {
+        if (!quiet) this.playSound('cancel');
         this.el.uploadSoundModal.style.display = 'none';
     }
 
@@ -7183,13 +7250,15 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
                 alert('Kunne ikke lagre lyden permanent — den fungerer i denne økten, men forsvinner ved omlasting.');
             });
 
-            // Decode into AudioBuffer cache for instant first-play
+            // Decode into AudioBuffer cache for instant first-play. A new file
+            // under a name that was used before replaces the old sound.
+            if (this._wavBuffers) delete this._wavBuffers[key];
             this._decodeAndCacheWav(key, base64);
 
             // Inject into relevant dropdowns
             this.injectUserSoundOptions();
 
-            this.closeUploadSoundModal();
+            this.closeUploadSoundModal(true);
             this.playSound('confirm');
         };
         reader.readAsDataURL(file);
@@ -7225,7 +7294,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         this._decodeAndCacheWav(key, src);
 
         this.injectUserSoundOptions();
-        this.closeUploadSoundModal();
+        this.closeUploadSoundModal(true);
         this.playSound('confirm');
     }
 
@@ -7315,23 +7384,16 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
     // Decode a WAV into the AudioBuffer cache so the first play is instant.
     // Silently no-ops if AudioContext isn't available yet.
     _decodeAndCacheWav(key, src, isRetry = false) {
-        if (!this._wavBuffers) this._wavBuffers = {};
-        if (this._wavBuffers[key]) return;
         try {
-            const ctx = this.getAudioContext();
-            fetch(src)
-                .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
-                .then(ab => ctx.decodeAudioData(ab))
-                .then(buf => { this._wavBuffers[key] = buf; })
-                .catch(err => {
-                    if (!isRetry) {
-                        // 19 preloads racing a just-started server can drop one —
-                        // retry once before reporting it as a real failure.
-                        setTimeout(() => this._decodeAndCacheWav(key, src, true), 3000);
-                    } else {
-                        this._reportSoundLoadFailure(key, src, err);
-                    }
-                });
+            this._loadWav(key, src).catch(err => {
+                if (!isRetry) {
+                    // 19 preloads racing a just-started server can drop one —
+                    // retry once before reporting it as a real failure.
+                    setTimeout(() => this._decodeAndCacheWav(key, src, true), 3000);
+                } else {
+                    this._reportSoundLoadFailure(key, src, err);
+                }
+            });
         } catch (e) { /* AudioContext not ready */ }
     }
 
@@ -7459,10 +7521,8 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
     // decoder slots on long sessions — causing sound effects to cut out
     // (only the tail playing) after ~30-90 calls on iPad.
     playWav(src, cacheKey, volume = 1.0) {
-        if (!this._wavBuffers)   this._wavBuffers   = {};
-        if (!this._wavLoading)   this._wavLoading   = {};
         const ctx = this.getAudioContext();
-        if (ctx.state === 'suspended') ctx.resume();
+        this._wakeAudio(ctx);
 
         // Non-finite volume (null/NaN from corrupt settings) must not kill
         // the sound: treat it as full volume rather than gain 0 / a throw.
@@ -7482,29 +7542,14 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
             } catch (e) { /* ignore */ }
         };
 
-        const cached = this._wavBuffers[cacheKey];
+        const cached = this._wavBuffers && this._wavBuffers[cacheKey];
         if (cached) { playBuffer(cached); return; }
 
-        // De-dupe parallel loads of the same key
-        if (this._wavLoading[cacheKey]) {
-            this._wavLoading[cacheKey].push(playBuffer);
-            return;
-        }
-        this._wavLoading[cacheKey] = [playBuffer];
-
-        fetch(src)
-            .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
-            .then(ab => ctx.decodeAudioData(ab))
-            .then(buf => {
-                this._wavBuffers[cacheKey] = buf;
-                const queue = this._wavLoading[cacheKey] || [];
-                delete this._wavLoading[cacheKey];
-                queue.forEach(fn => fn(buf));
-            })
-            .catch(err => {
-                delete this._wavLoading[cacheKey];
-                this._reportSoundLoadFailure(cacheKey, src, err);
-            });
+        const asked = performance.now();
+        this._loadWav(cacheKey, src).then(
+            // A sound that took seconds to arrive would only be confusing by now
+            buf => { if (performance.now() - asked < 1500) playBuffer(buf); },
+            err => this._reportSoundLoadFailure(cacheKey, src, err));
     }
 
     // Sound files failing to load used to be swallowed silently, which made
@@ -7545,7 +7590,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
                 }
             }
             const ctx = this.getAudioContext();
-            if (ctx.state === 'suspended') ctx.resume();
+            this._wakeAudio(ctx);
             const n = ctx.currentTime;
             const D = ctx.destination;
             const s = this.settings;
@@ -7872,15 +7917,10 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
 
     initBingoView() {
         const btn      = document.getElementById('bingoview-btn');
-        const modal    = document.getElementById('bingoview-modal');
         const closeBtn = document.getElementById('bingoview-close-btn');
 
         btn.addEventListener('click', () => this.openBingoViewModal());
         closeBtn.addEventListener('click', () => this.closeBingoViewModal());
-
-        modal.addEventListener('click', e => {
-            if (e.target === modal) this.closeBingoViewModal();
-        });
 
         // Block-claim QR — any tap on the popup closes it, card included:
         // there's nothing on it to interact with.
@@ -7928,50 +7968,45 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
                     // Force reconnect with random code (bvConnect detaches the old channel)
                     this._bvCode = null;
                     this.bvConnect();
-                    const el = document.getElementById('bv-code-display');
-                    if (el) el.textContent = this._bvCode;
-                    const qrEl = document.getElementById('bv-qr-code');
-                    if (qrEl) { qrEl.innerHTML = ''; qrEl._qrDone = false; }
                     this.openBingoViewModal();
-                } else if (val.length < 4) {
-                    alert('Koden må ha minst 4 tegn');
-                } else {
-                    this.bvSetCustomCode(val);
+                } else if (!this.bvSetCustomCode(val)) {
+                    alert('Koden må ha minst 4 tegn, bare bokstavene A–Z og tall');
                 }
             });
         }
 
-        // Load Firebase SDK dynamically
-        if (!window.firebase) {
-            const cfg = {
-                apiKey: "AIzaSyAmfLA07M4KSTnZJ8fF8VZ4Y96FLygv-Ps",
-                authDomain: "bingoview-2b95c.firebaseapp.com",
-                databaseURL: "https://bingoview-2b95c-default-rtdb.europe-west1.firebasedatabase.app",
-                projectId: "bingoview-2b95c",
-                storageBucket: "bingoview-2b95c.firebasestorage.app",
-                messagingSenderId: "1010336105188",
-                appId: "1:1010336105188:web:a28e58f68272150306e2f1"
-            };
-            const s1 = document.createElement('script');
-            s1.src = 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js';
-            s1.onload = () => {
-                const s2 = document.createElement('script');
-                s2.src = 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js';
-                s2.onload = () => {
-                    firebase.initializeApp(cfg);
-                    console.log('[BV] Firebase initialized');
-                    // Auto-connect so phones can join even if the modal
-                    // hasn't been opened yet. The code is the same whether
-                    // we generate it now or on first modal open.
-                    if (!this._bvChannelRef) this.bvConnect();
-                };
-                document.head.appendChild(s2);
-            };
-            document.head.appendChild(s1);
-        } else if (window.firebase && window.firebase.database) {
-            // Firebase already loaded (e.g. hot reload) — connect immediately
-            if (!this._bvChannelRef) this.bvConnect();
-        }
+        // Connect right away, so phones can join even if the BingoView window
+        // is never opened here.
+        this.bvConnect();
+    }
+
+    // Loads the Firebase SDK, once. Rejects when it can't be fetched.
+    _loadFirebase() {
+        if (this._firebasePromise) return this._firebasePromise;
+        const load = file => new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src     = 'https://www.gstatic.com/firebasejs/10.12.0/' + file;
+            s.onload  = resolve;
+            s.onerror = () => { s.remove(); reject(new Error('Kunne ikke laste ' + file)); };
+            document.head.appendChild(s);
+        });
+        this._firebasePromise = Promise.resolve(window.firebase || load('firebase-app-compat.js'))
+            .then(() => load('firebase-database-compat.js'))
+            .then(() => {
+                firebase.initializeApp({
+                    apiKey: "AIzaSyAmfLA07M4KSTnZJ8fF8VZ4Y96FLygv-Ps",
+                    authDomain: "bingoview-2b95c.firebaseapp.com",
+                    databaseURL: "https://bingoview-2b95c-default-rtdb.europe-west1.firebasedatabase.app",
+                    projectId: "bingoview-2b95c",
+                    storageBucket: "bingoview-2b95c.firebasestorage.app",
+                    messagingSenderId: "1010336105188",
+                    appId: "1:1010336105188:web:a28e58f68272150306e2f1"
+                });
+                this._firebaseReady = true;
+                console.log('[BV] Firebase initialized');
+            });
+        this._firebasePromise.catch(() => { this._firebasePromise = null; });
+        return this._firebasePromise;
     }
 
     _loadQRCodeLib() {
@@ -7985,6 +8020,25 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
             document.head.appendChild(s);
         });
         return this._qrLoadPromise;
+    }
+
+    // Draws the QR for a link, unless that is the one already there. An older
+    // drawing still waiting for the library gives way to a newer one.
+    _drawQR(el, url, size) {
+        if (!el || el._qrFor === url) return;
+        el._qrFor = url;
+        this._loadQRCodeLib().then(() => {
+            if (el._qrFor !== url) return;
+            el.innerHTML = '';
+            new QRCode(el, {
+                text:         url,
+                width:        size,
+                height:       size,
+                colorDark:    '#000000',
+                colorLight:   '#ffffff',
+                correctLevel: QRCode.CorrectLevel.M
+            });
+        }).catch(() => { el._qrFor = null; });
     }
 
     openBingoViewModal() {
@@ -8005,21 +8059,8 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         // qrcode.min.js is lazy-loaded the first time the BingoView modal
         // opens — it's only used here, so loading it on every page hit was
         // pure render-blocking weight on the critical path.
-        const qrEl = document.getElementById('bv-qr-code');
-        if (qrEl && !qrEl._qrDone) {
-            qrEl._qrDone = true;
-            const bvUrl = 'https://wilwal2020.github.io/BingoView/?code=' + code;
-            this._loadQRCodeLib().then(() => {
-                new QRCode(qrEl, {
-                    text:         bvUrl,
-                    width:        272,
-                    height:       272,
-                    colorDark:    '#000000',
-                    colorLight:   '#ffffff',
-                    correctLevel: QRCode.CorrectLevel.M
-                });
-            }).catch(() => { qrEl._qrDone = false; });
-        }
+        this._drawQR(document.getElementById('bv-qr-code'),
+            'https://wilwal2020.github.io/BingoView/?code=' + code, 272);
 
         if (!this._bvChannelRef) this.bvConnect();
     }
@@ -8060,16 +8101,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         // Force reconnect with new code (bvConnect detaches the old channel)
         this._bvCode = null;
         this.bvConnect();
-        // Update display
-        const el = document.getElementById('bv-code-display');
-        if (el) el.textContent = this._bvCode;
-        // Regenerate QR
-        const qrEl = document.getElementById('bv-qr-code');
-        if (qrEl) {
-            qrEl.innerHTML = '';
-            qrEl._qrDone = false;
-        }
-        this.openBingoViewModal();
+        this.openBingoViewModal();  // shows the new code and its QR
         return true;
     }
 
@@ -8087,11 +8119,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         if (customInput) customInput.value = '';
         this._bvCode = null;
         this.bvConnect();
-        const el = document.getElementById('bv-code-display');
-        if (el) el.textContent = this._bvCode;
-        const qrEl = document.getElementById('bv-qr-code');
-        if (qrEl) { qrEl.innerHTML = ''; qrEl._qrDone = false; }
-        this.openBingoViewModal();  // re-renders the QR with the new code
+        this.openBingoViewModal();  // shows the new code and its QR
     }
 
     closeBingoViewModal() {
@@ -8112,23 +8140,8 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
 
         // Rendered at a fixed 512px and scaled by CSS. Redrawn only when the
         // code has changed since last time (Nytt spill, custom code).
-        const qrEl = document.getElementById('claim-qr-code');
-        const url = 'https://wilwal2020.github.io/BingoView/?code=' + code + '&hent=1';
-        if (qrEl._qrFor !== url) {
-            qrEl._qrFor = url;
-            this._loadQRCodeLib().then(() => {
-                if (qrEl._qrFor !== url) return;
-                qrEl.innerHTML = '';
-                new QRCode(qrEl, {
-                    text:         url,
-                    width:        512,
-                    height:       512,
-                    colorDark:    '#000000',
-                    colorLight:   '#ffffff',
-                    correctLevel: QRCode.CorrectLevel.M
-                });
-            }).catch(() => { qrEl._qrFor = null; });
-        }
+        this._drawQR(document.getElementById('claim-qr-code'),
+            'https://wilwal2020.github.io/BingoView/?code=' + code + '&hent=1', 512);
 
         // The phone reads the scanned blocks out of this session's channel,
         // so the host has to be on it.
@@ -8189,6 +8202,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
             if (freshSession) {
                 papersRef.remove();
                 papersMetaRef.remove();
+                this._bvCodeIsFresh = false;    // once is enough
             }
             const infoRef = firebase.database().ref('.info/connected');
             let bvOnline = false;
@@ -8359,6 +8373,17 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
             papersMetaRef.on('value', papersMetaHandler);
             this._bvChannelDetachFns.push(() => papersMetaRef.off('value', papersMetaHandler));
 
+            // Numbers called before the connection was up, or before the code was
+            // changed, have never been sent on this channel.
+            this._bvChannelRef.child('callState').once('value', (snap) => {
+                if (this._bvChannelRef !== channelRefAtAttach) return;
+                const there = snap.val() || {};
+                COLOR_THEMES.forEach(g => {
+                    const theirs = Object.values((there[g] && there[g].numbers) || {});
+                    if (theirs.join() !== this.slots[g].selectedNumbers.join()) this._bvSendCallState(g);
+                });
+            });
+
             // Numbers called from a phone in BingoView's administrator mode.
             // A queue rather than a single node so two taps in quick succession
             // can't overwrite each other; every entry is removed the moment it
@@ -8391,14 +8416,15 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
 
         };
 
-        if (window.firebase && window.firebase.database) {
-            tryConnect();
-        } else {
-            const wait = setInterval(() => {
-                if (window.firebase && window.firebase.database) { clearInterval(wait); tryConnect(); }
-            }, 100);
-            setTimeout(() => clearInterval(wait), 8000);
-        }
+        if (this._firebaseReady) { tryConnect(); return; }
+        this._loadFirebase().then(() => {
+            // Another call may have connected, or the code changed, meanwhile
+            if (!this._bvChannelRef && this._bvCode === code) tryConnect();
+        }, () => {
+            // No network yet: keep trying, so the phones can join once there is
+            clearTimeout(this._bvRetryTimer);
+            this._bvRetryTimer = setTimeout(() => { if (!this._bvChannelRef) this.bvConnect(); }, 15000);
+        });
     }
 
     _bvUpdatePresenceUI(count) {
@@ -8687,13 +8713,15 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         this._bvUpdatePaperHighlights();
     }
 
-    // Broadcast the full current called-number list for the active game.
-    // BingoView reconciles from this on every call/undo, so it is always in sync.
-    _bvSendCallState() {
+    // Broadcast the full called-number list for a game, the active one if none
+    // is given. BingoView reconciles from this on every call/undo, so it is
+    // always in sync.
+    _bvSendCallState(game = this.currentTheme) {
         if (!this._bvChannelRef) return;
-        this._bvChannelRef.child('callState/' + this.currentTheme).set({
-            numbers: this.slot.selectedNumbers.slice(),
-            rekke:   this.slot.currentRekke,
+        const slot = this.slots[game];
+        this._bvChannelRef.child('callState/' + game).set({
+            numbers: slot.selectedNumbers.slice(),
+            rekke:   slot.currentRekke,
             ts:      Date.now(),
             // Server-stamped copy of the same moment. ts stays on this device's
             // clock because it is compared against resetTs, which is written the
@@ -8720,9 +8748,10 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
     // (re)connect so a stale node from an earlier build can't linger.
     bvSendState(force = false) {
         if (!this._bvChannelRef) return;
+        const game  = this.playedTheme;     // not Spill 4 just because a jackpot is being picked
         const state = {
-            game:  this.currentTheme,
-            rekke: this.slot.currentRekke,
+            game,
+            rekke: this.slots[game].currentRekke,
             // How long the phones' countdown ring should run. Whether to show
             // it at all is each phone's own choice.
             callTimer: this.settings.bvCallTimerSeconds ?? 15,
@@ -8772,7 +8801,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         // builds reconcile from callState.
         this._bvChannelRef.child('callLog').remove();
         // Clear callState for affected games
-        const games = scope === 'all' ? ['blue','yellow','pink','grey'] : [this.currentTheme];
+        const games = scope === 'all' ? COLOR_THEMES : [this.currentTheme];
         games.forEach(g => this._bvChannelRef.child('callState/' + g).remove());
         // Jackpot lives on grey — push its (possibly cleared) value when grey is affected
         if (games.includes('grey')) this.bvSendJackpot();
@@ -9720,8 +9749,14 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
     // (phoneId, game, rekke, stripId) keys against the previous run; spawns a
     // notice for each newly-appearing key when the toggle is on.
     _bvProcessWinNotifications(phones, calledSet, rekke, game) {
-        const currentKeys = new Set();
-        const newWins     = [];
+        // Wins that have been announced. One is forgotten when its paper stops
+        // winning (the number was taken back, or the game was reset), but not
+        // when another game is shown or the phone drops out for a moment.
+        const announced = this._bvWinKeysPrev || (this._bvWinKeysPrev = new Set());
+        if (!calledSet.size) {
+            announced.forEach(key => { if (key.split('|')[1] === game) announced.delete(key); });
+        }
+        const newWins   = [];
         // The most recently called number is the "control number" — the one
         // that triggered the win. Pull it off the host's selectedNumbers tail.
         const sel = (this.slot && this.slot.selectedNumbers) || [];
@@ -9730,10 +9765,11 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
             const strips = (phone.papers || {})[game];
             if (!Array.isArray(strips)) return;
             strips.forEach(strip => {
-                if (!this._bvStripIsWinning(strip, calledSet, rekke)) return;
-                const key = `${phone.id}|${game}|${rekke}|${strip.id}`;
-                currentKeys.add(key);
-                if (!this._bvWinKeysPrev || !this._bvWinKeysPrev.has(key)) {
+                // Keyed on the block, not on whichever phone represents it now
+                const key = `${phone._orderKey || phone.id}|${game}|${rekke}|${strip.id}`;
+                if (!this._bvStripIsWinning(strip, calledSet, rekke)) { announced.delete(key); return; }
+                if (!announced.has(key)) {
+                    announced.add(key);
                     // Collect the numbers from the completed row(s) so the
                     // host can show them alongside the control number.
                     const winningRows = [];
@@ -9757,7 +9793,9 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
                 }
             });
         });
-        this._bvWinKeysPrev = currentKeys;
+        // A rekke that is logged is settled; seeing it again (a reload, a look
+        // back at a finished game) is no news.
+        if (this.slot.loggedRekkes[rekke] !== null) return;
         if (this.settings.bvWinNotifyEnabled !== false && newWins.length) {
             // Show ALL fresh wins in the modal at once (two or more
             // phones bingoing on the same called number stack in the
@@ -9794,6 +9832,10 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
                         [...calledSet].sort((a, b) => a - b).join(',');
         const prevSig = this._bvOneAwayCallSig;
         this._bvOneAwayCallSig = callSig;
+        // Showing another game isn't a call either: whoever is one away there
+        // was so already.
+        const sameGame = this._bvOneAwayGame === game;
+        this._bvOneAwayGame = game;
 
         const currentKeys = new Set();
         // Map each one-away strip key to the player's display name, so a newly
@@ -9826,7 +9868,7 @@ OBS: ${name} har ${winCount} registrerte ${winCount !== 1 ? 'seirer' : 'seier'} 
         // call still compares against the truth.
         this._bvOneAwayKeysPrev = currentKeys;
         if (!prev) return;             // first run: seed only, never chime on load
-        if (prevSig === callSig) return; // nothing was called — nothing crossed the line
+        if (prevSig === callSig || !sameGame) return; // nothing was called — nothing crossed the line
         // Names of players who just crossed to one away (deduped, in order).
         const newNames = [];
         const seenNames = new Set();
@@ -10104,8 +10146,7 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
     loadSettings();
 
     function getAccent() {
-        return getComputedStyle(document.body)
-            .getPropertyValue('--accent-color').trim() || '#F1B924';
+        return document.body.style.getPropertyValue('--accent-color').trim() || '#F1B924';
     }
 
     function hexToRgb(hex) {
@@ -10293,10 +10334,17 @@ document.addEventListener('DOMContentLoaded', () => { window.bingoApp = new Bing
         ghost.addEventListener('animationend', () => ghost.remove(), { once: true });
     }
 
+    // Measured on the way down, before the call has changed the page: measuring
+    // afterwards made the browser lay it out once more.
+    let clicked = null;
     document.addEventListener('click', e => {
         const ball = e.target.closest?.('.balls');
-        if (!ball) return;
-        const rect = ball.getBoundingClientRect();
+        clicked = ball && { ball, rect: ball.getBoundingClientRect() };
+    }, true);
+
+    document.addEventListener('click', () => {
+        if (!clicked) return;
+        const { ball, rect } = clicked;
         const cx   = rect.left + rect.width  / 2;
         const cy   = rect.top  + rect.height / 2;
 

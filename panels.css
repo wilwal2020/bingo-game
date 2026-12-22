@@ -532,6 +532,8 @@
 .kp .session-list-head span:first-child { text-align: left; }
 .kp .session-list-item, .kp .session-list-item:hover {
     position: relative; min-height: 56px; margin: 0; border: 0; border-bottom: 1px solid var(--kp-rule); border-radius: 0; background: none; box-shadow: none; cursor: default;
+    /* Rows out of sight are not laid out until they are scrolled to */
+    content-visibility: auto; contain-intrinsic-size: auto 57px;
 }
 .kp .session-item-date { font-size: 17px; font-weight: bold; color: var(--ink); white-space: normal; line-height: 1.2; }
 .kp .session-item-values { display: contents; }

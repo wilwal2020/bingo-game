@@ -53,9 +53,8 @@
     let accent = [241, 185, 36], well = BLACK, on = BLACK;
 
     function applyColours() {
-        const style = getComputedStyle(document.body);
         const read = (name, fallback) => {
-            const v = style.getPropertyValue(name).trim().toLowerCase();
+            const v = document.body.style.getPropertyValue(name).trim().toLowerCase();
             return /^#[0-9a-f]{6}$/.test(v) ? v : fallback;
         };
         const accentHex = read('--accent-color', '#f1b924'), primaryHex = read('--primary-color', '#101c2d');
@@ -100,7 +99,7 @@
             return { bg: css(bg), fg };
         },
         // The graph's guide lines
-        rule: () => getComputedStyle(document.body).getPropertyValue('--kp-rule').trim(),
+        rule: () => document.body.style.getPropertyValue('--kp-rule').trim(),
     };
 
     // ── Building the windows ───────────────────────────
